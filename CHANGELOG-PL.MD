@@ -6,7 +6,36 @@ Format według [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/). Wpis oz
 numer wersji, data trafienia zmiany do gałęzi głównej oraz skrócony identyfikator
 commita. Hash pojawia się z jednym wpisem opóźnienia, bo commit nie zna własnego.
 
-## 1.02 — 2026-11-20
+## 1.03 — 2026-11-29
+
+### Poprawione
+
+- **Ctrl-Alt-Del nie czeka już do dwóch minut i nie zeruje zegara.** BIOS rozróżnia
+  rodzaje restartu po bicie 7 portu `8051h`, który oznacza ASIC jako zainicjowany: BIOS
+  ustawia go sam przy starcie, a kasuje go tylko przycisk Reset albo utrata zasilania.
+  Emulator, za MAME, brał ten bit z własnego zatrzasku wybudzenia, więc Ctrl-Alt-Del szło
+  ścieżką przycisku Reset: BIOS czekał na najbliższy takt zegara, a ten w trybie wolnym
+  może przyjść dopiero po 128 sekundach, i cofał godzinę do północy. W pomiarze pytanie
+  o datę pojawiło się po 102 sekundach. Teraz pojawia się od razu, a zegar biegnie dalej.
+  Program, który restartuje maszynę skokiem na `FFFF:0000`, dostaje programowy zimny
+  start, jak na Portfolio, a nie ciepły restart.
+- **Bit 3 portu `8050h` wstrzymuje NMI zegara.** BIOS kasuje go na czas odczytu godziny
+  i w drodze do trybu OFF, żeby NMI nie zmieniło czasu w połowie odczytu; `CLI` NMI nie
+  zatrzymuje. Emulator brał ten bit za włącznik przerwania z portu rozszerzeń i NMI
+  przepuszczał zawsze, więc odczyt godziny mógł, rzadko, wyjść o jeden takt nie tak. NMI
+  zegara, które przyjdzie przy skasowanym bicie, czeka teraz i wchodzi, gdy bit wróci.
+  Przerwania z portu rozszerzeń ten bit już nie maskuje: na płycie omija ono ASIC.
+- **Porty `8050h` i `8051h` czytają się tak, jak je zapisano.** Odczyt `8050h` zwracał
+  oczekujące przerwania, jak w MAME, a ROM po zmianie jednego bitu zapisuje tę wartość
+  z powrotem, co mogło na chwilę wyłączyć przerwanie klawiatury. W `8051h` bit 1 to
+  rozmiar karty, a nie przełącznik zewnętrznego ROM-u: po zapisie `82h` przy starcie
+  okno ROM-u aplikacji czytało się jako zera aż do następnego zapisu.
+
+Wszystkie trzy pochodzą z książki x86vet *Undocumented Atari Portfolio — Technical
+Reference Supplement* (2025) i każda została sprawdzona w kodzie ROM-u. Na Portfolio ich
+nie sprawdzano. Zapisy stanu z wcześniejszych wersji wczytują się bez zmian.
+
+## 1.02 — 2026-11-20 — `fb3b254`
 
 ### Dodane
 

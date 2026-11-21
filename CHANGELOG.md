@@ -7,7 +7,38 @@ is marked by a version number, by the date the change reached the main branch, a
 by the short commit hash. The hash arrives one entry late, because a commit cannot
 know its own.
 
-## 1.02 — 2026-11-20
+## 1.03 — 2026-11-29
+
+### Fixed
+
+- **Ctrl-Alt-Del no longer waits up to two minutes and no longer resets the clock.**
+  The BIOS tells its restarts apart by bit 7 of port `8051h`, which marks the ASIC as
+  initialised: the BIOS sets it itself at boot, and only the reset button or a loss of
+  power clears it. The emulator, following MAME, took that bit from its own wake-up
+  latch, so Ctrl-Alt-Del went the way of the reset button: the BIOS waited for the next
+  clock tick, which at the slow rate can be up to 128 seconds away, and then set the time
+  back to midnight. Measured here, the date prompt came up after 102 seconds. It now
+  comes up straight away and the clock runs on. A program that restarts the machine by
+  jumping to `FFFF:0000` now gets the software cold start it gets on a Portfolio, not a
+  warm restart.
+- **Bit 3 of port `8050h` holds off the clock's NMI.** The BIOS clears it while it reads
+  the time and on its way to OFF mode, so that the NMI cannot change the time halfway
+  through; `CLI` does not stop an NMI. The emulator read that bit as the switch for the
+  expansion port's interrupt and let the NMI through regardless, so a read of the time
+  could, rarely, come out one tick wrong. A clock NMI that comes while the bit is clear
+  now waits and is taken when the bit is set again. The expansion port's interrupt is no
+  longer masked by that bit: on the board it bypasses the ASIC.
+- **Ports `8050h` and `8051h` read back what was written.** Reading `8050h` returned the
+  pending interrupts, as in MAME, and the ROM writes that value back after changing a bit,
+  which could switch the keyboard interrupt off for a moment. In `8051h`, bit 1 is the
+  card size and not a switch to an external ROM: after the BIOS wrote `82h` at boot, the
+  application ROM window read as zeroes until the next write.
+
+All three come from x86vet's book *Undocumented Atari Portfolio — Technical Reference
+Supplement* (2025), and each was checked against the ROM's code. They have not been
+checked on a Portfolio. Saved states from earlier versions load as they are.
+
+## 1.02 — 2026-11-20 — `fb3b254`
 
 ### Added
 

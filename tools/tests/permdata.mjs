@@ -102,7 +102,7 @@ run(machine, cpu, 3000);
   const expansion = new HPC104({});
   const {machine, cpu} = boot();
   machine.attachExpansion(expansion);
-  machine.batteryConfig = 0x03;          // zimny start, żeby pamięć została przeliczona
+  // Zimny start, żeby pamięć została przeliczona: RAM z boot() jest pusty.
   machine.reset();
   cpu.reset();
   check('maszyna z HPC-104 dochodzi do promptu', bootPatiently(machine, cpu));

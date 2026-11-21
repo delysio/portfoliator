@@ -635,7 +635,9 @@ self.onmessage = (e) => {
       if (msg.cold) coldFill(machine);
       // A cold start redraws the seed, the same as switching on does.
       if (msg.cold) applyLcdTiming(machine);
-      machine.batteryConfig = msg.cold ? 0x03 : 0x01;
+      // Both kinds reset the ASIC, as the reset button does; what makes a cold
+      // start cold is the RAM it has just lost.
+      machine.batteryConfig = 0x01;
       machine.reset();
       cpu.reset();
       break;

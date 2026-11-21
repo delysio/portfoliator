@@ -1087,11 +1087,15 @@ suites.
 | `00000h–1EFFFh` | RAM (128 KB minus a 4 KB screen buffer) |
 | `1F000h–AFFFFh` | unmapped, reads as 0 |
 | `B0000h–BFFFFh` | top 4 KB of RAM, mirrored every 4 KB — MDA-compatible text buffer |
-| `C0000h–DFFFFh` | window switched by the ROM_B selector (port `8051h`) |
+| `C0000h–DFFFFh` | window switched by port `8051h` |
 | `E0000h–FFFFFh` | BIOS/DOS ROM |
 
-ROM_B selector: `0` = application ROM, `2` = external ROM, `3` = internal card
-(A:), `7` = card on the expansion port.
+Port `8051h`, bits 0–2: bit 0 enables a card, bit 1 is the card size (1 = 128 KB),
+bit 2 picks the slot (0 = internal card A:, 1 = the expansion port: drive B: or an
+expansion ROM, which the peripheral tells apart by its own port `807Ch`). With bit 0
+clear the window shows the application ROM. Up to 1.02 this followed MAME, which reads
+bit 1 alone as "external ROM": after the BIOS's `OUT 8051h,82h` at boot the window
+held zeroes until the next read-modify-write.
 
 The whole 128 KB of RAM is battery-backed — here it's flushed to IndexedDB every
 5 seconds and whenever the browser tab is hidden. A "cold start" clears it, the
@@ -1109,8 +1113,8 @@ Only `80xxh` (decoded on bits 7:4) and `0061h` are decoded.
 | `8030h` | — | power management (bit 1 = OFF mode; `00h` = standby before `HLT`) |
 | `8040h` | 2 Hz ticks since the last clock NMI | clock rate (bit 0: 1 = NMI every 1 s, 0 = every 128 s) |
 | `8041h` | why the machine powered up: bit 0 key, bit 1 clock NMI; the read acknowledges the NMI | — |
-| `8050h` | interrupt pending (IP) | interrupt enable (IE) |
-| `8051h` | battery status / PDET / ROM_B, bit 7 = power-up | ROM_B bus selector |
+| `8050h` | the control register as written; bit 3 = drive B: present | bit 1 keyboard, bit 3 **NMI**, bit 4 card interrupt |
+| `8051h` | bits 0–2 as written, bit 5 PDET, bit 6 battery, bit 7 ASIC initialised | card window (bits 0–2); bit 7 sets "initialised" |
 | `8060h` | — | LCD contrast |
 | `8070h–807Fh` | expansion port (BCOM) | expansion port (BCOM) |
 
@@ -1167,17 +1171,30 @@ identifier as one of those two.
 
 ## Interrupts
 
-There's no 8259. The ASIC has IP (pending) and IE (enable) registers at `8050h`;
-the CPU's INT line is active whenever `IP & IE ≠ 0`. On interrupt acknowledge,
-the ASIC returns the vector of the first set bit and clears it. The bit numbers are
-the ones the BIOS itself sets: `0Ah` at the prompt, and `1Ah` while it has a card
-selected (`E000:05E6`).
+There's no 8259. The ASIC raises two maskable interrupts of its own, enabled by
+bits of `8050h`; on interrupt acknowledge it returns the vector of the first one
+pending and clears it. The expansion port's EINT does not go through the ASIC: it is
+ORed with the ASIC's line on the board, where an HC74 state machine acknowledges it,
+and the peripheral supplies the vector. The BIOS writes `0Ah` at the prompt, and `1Ah`
+while it has a card selected (`E000:05E6`).
 
-| Bit | Source | Vector |
+| Bit of `8050h` | Source | Vector |
 |---|---|---|
 | 1 | keyboard | `09h` |
-| 3 | external (expansion port) | from the peripheral (SIVR) |
+| 3 | **NMI enable** — the clock, see below | `02h` |
 | 4 | card access — the card pulled out while the BIOS has it selected | `15h` |
+| — | external (expansion port, EINT), not masked by the ASIC | from the peripheral (SIVR) |
+
+**Bit 3 is the NMI enable**, which the BIOS clears around reading the time
+(`E000:2B79` / `E000:2B8A`), because `CLI` does not hold off an NMI and the handler
+changes the very words being read, and again on its way to OFF mode (`E000:2063`). A
+clock NMI that comes while the bit is clear waits in the ASIC and is taken as soon as
+it is set again. Up to 1.02 the emulator read bit 3 as the external interrupt's enable,
+after MAME, and let the NMI through regardless. Reading `8050h` gives the control
+register back, with bit 3 reporting drive B: (`E000:1DBA`); MAME reads the pending
+interrupts there, but the ROM does read-modify-writes on this port (`E000:053C`,
+`E000:3D6F`). All of this comes from x86vet's *Undocumented Atari Portfolio —
+Technical Reference Supplement* (2025) and was checked against the ROM.
 
 **The clock is not among them: it is the NMI.** Up to 1.00 the emulator, following
 MAME, raised the clock as a maskable interrupt on bit 0 with vector `08h` — and since
@@ -1265,6 +1282,23 @@ switches the machine on, as it does on the hardware.
 Standby, the other mode in section 2.5.1, is the CPU clock stopped by the `00h` written
 to `8030h` before the `HLT` in that loop. To everything outside the chip that is a halted
 CPU waiting for an interrupt, which is what the emulator has anyway.
+
+**Kinds of restart.** Bit 7 of `8051h` is the ASIC's "initialised" flag: the BIOS sets
+it itself (`OUT 8051h,82h` at `E000:0316`), only an ASIC reset clears it — the reset
+button, or the power going — and the `MRST` pulse of a wake leaves it be. The start-up
+code (`E000:0010`–`0162`) uses it, with two words in the BIOS data area, to tell its
+resets apart, and notes the answer at `0040:0124`:
+
+| `0040:0124` | Restart | What follows |
+|---|---|---|
+| `80h` | cold start (RAM lost) | drive `C:` formatted |
+| `40h` | reset button | the time set back to midnight (`E000:0403`) |
+| `20h` | Ctrl-Alt-Del | the time runs on |
+| `10h` | a program's jump to `FFFF:0000` | software cold start |
+
+Up to 1.02 the emulator took this bit from its wake latch, after MAME, so Ctrl-Alt-Del
+went the reset-button way: it waited for the next clock NMI — up to 128 seconds — and set the clock back to midnight; and a program's jump to `FFFF:0000`
+gave a warm restart instead of a cold one.
 
 ## What a cold start leaves in RAM
 

@@ -1077,11 +1077,15 @@ teraz trzydzieści dwa.
 | `00000h–1EFFFh` | RAM (128 KB minus 4 KB bufora ekranu) |
 | `1F000h–AFFFFh` | niezamapowane, czyta się jako 0 |
 | `B0000h–BFFFFh` | górne 4 KB RAM-u, powielone co 4 KB — bufor tekstowy zgodny z MDA |
-| `C0000h–DFFFFh` | okno przełączane selektorem ROM_B (port `8051h`) |
+| `C0000h–DFFFFh` | okno przełączane portem `8051h` |
 | `E0000h–FFFFFh` | ROM BIOS/DOS |
 
-Selektor ROM_B: `0` = ROM aplikacji, `2` = ROM zewnętrzny, `3` = karta wewnętrzna
-(A:), `7` = karta na porcie rozszerzeń.
+Port `8051h`, bity 0–2: bit 0 włącza kartę, bit 1 to rozmiar karty (1 = 128 KB),
+bit 2 wybiera gniazdo (0 = karta wewnętrzna A:, 1 = port rozszerzeń: napęd B: albo ROM
+rozszerzeń, które peryferium rozróżnia własnym portem `807Ch`). Przy skasowanym bicie 0
+okno pokazuje ROM aplikacji. Do 1.02 szło to za MAME, który sam bit 1 czyta jako „ROM
+zewnętrzny”: po `OUT 8051h,82h` przy starcie BIOS-u w oknie były zera aż do najbliższego
+odczytu z modyfikacją.
 
 Cała 128-kilobajtowa RAM jest podtrzymywana bateryjnie — u nas trafia do IndexedDB
 co 5 sekund oraz przy ukryciu karty przeglądarki. „Zimny start" czyści ją, co jest
@@ -1099,8 +1103,8 @@ Dekodowane jest wyłącznie `80xxh` (po bitach 7:4) oraz `0061h`.
 | `8030h` | — | zarządzanie zasilaniem (bit 1 = tryb OFF; `00h` = czuwanie przed `HLT`) |
 | `8040h` | takty 2 Hz od ostatniego NMI zegara | prędkość zegara (bit 0: 1 = NMI co 1 s, 0 = co 128 s) |
 | `8041h` | przyczyna włączenia: bit 0 klawisz, bit 1 NMI zegara; odczyt potwierdza NMI | — |
-| `8050h` | stan przerwań (IP) | maska przerwań (IE) |
-| `8051h` | stan baterii / PDET / ROM_B, bit 7 = włączanie | selektor magistrali ROM_B |
+| `8050h` | rejestr sterujący tak, jak go zapisano; bit 3 = jest napęd B: | bit 1 klawiatura, bit 3 **NMI**, bit 4 przerwanie karty |
+| `8051h` | bity 0–2 jak zapisane, bit 5 PDET, bit 6 bateria, bit 7 ASIC zainicjowany | okno karty (bity 0–2); bit 7 ustawia „zainicjowany” |
 | `8060h` | — | kontrast LCD |
 | `8070h–807Fh` | port rozszerzeń (BCOM) | port rozszerzeń (BCOM) |
 
@@ -1156,16 +1160,28 @@ jak jeden z tych dwóch.
 
 ## Przerwania
 
-Nie ma 8259. ASIC ma rejestry IP (pending) i IE (enable) pod `8050h`; linia INT
-procesora jest aktywna, gdy `IP & IE ≠ 0`. Przy potwierdzeniu przerwania ASIC zwraca
-wektor pierwszego ustawionego bitu i go kasuje. Numery bitów to te, które ustawia sam
-BIOS: `0Ah` przy znaku zachęty i `1Ah`, kiedy ma wybraną kartę (`E000:05E6`).
+Nie ma 8259. ASIC zgłasza dwa własne przerwania maskowalne, włączane bitami `8050h`;
+przy potwierdzeniu przerwania zwraca wektor pierwszego oczekującego i je kasuje.
+EINT z portu rozszerzeń nie przechodzi przez ASIC: na płycie jest sumowane z linią
+ASIC-a, potwierdza je automat na HC74, a wektor podaje peryferium. BIOS zapisuje `0Ah`
+przy znaku zachęty i `1Ah`, kiedy ma wybraną kartę (`E000:05E6`).
 
-| Bit | Źródło | Wektor |
+| Bit `8050h` | Źródło | Wektor |
 |---|---|---|
 | 1 | klawiatura | `09h` |
-| 3 | zewnętrzne (port rozszerzeń) | z peryferium (SIVR) |
+| 3 | **zezwolenie na NMI** — zegar, niżej | `02h` |
 | 4 | dostęp do karty — karta wyjęta, kiedy BIOS ma ją wybraną | `15h` |
+| — | zewnętrzne (port rozszerzeń, EINT), poza maską ASIC-a | z peryferium (SIVR) |
+
+**Bit 3 to zezwolenie na NMI.** BIOS kasuje go na czas odczytu godziny (`E000:2B79` /
+`E000:2B8A`), bo `CLI` nie wstrzymuje NMI, a obsługa zmienia właśnie czytane słowa; drugi
+raz w drodze do trybu OFF (`E000:2063`). NMI zegara, które przyjdzie przy skasowanym
+bicie, czeka w ASIC-u i wchodzi, gdy tylko bit wróci. Do 1.02 emulator, za MAME, czytał
+bit 3 jako zezwolenie na przerwanie zewnętrzne i przepuszczał NMI zawsze. Odczyt `8050h`
+oddaje rejestr sterujący, a bit 3 mówi wtedy, czy jest napęd B: (`E000:1DBA`); MAME czyta
+tam oczekujące przerwania, ale ROM robi na tym porcie odczyt z modyfikacją (`E000:053C`,
+`E000:3D6F`). Wszystko to pochodzi z książki x86vet *Undocumented Atari Portfolio —
+Technical Reference Supplement* (2025) i zostało sprawdzone w ROM-ie.
 
 **Zegara wśród nich nie ma: to NMI.** Do 1.00 emulator, za MAME, podawał zegar jako
 przerwanie maskowalne na bicie 0 z wektorem `08h` — a że BIOS bitu 0 nigdy nie włącza,
@@ -1253,6 +1269,23 @@ terminarza włącza maszynę tak samo jak na sprzęcie.
 Czuwanie, drugi stan z sekcji 2.5.1, to zegar procesora zatrzymany przez `00h` wpisane
 do `8030h` przed `HLT` w tamtej pętli. Dla wszystkiego poza układem to procesor stojący
 na `HLT` i czekający na przerwanie — a to emulator ma i tak.
+
+**Rodzaje restartu.** Bit 7 portu `8051h` to znacznik „ASIC zainicjowany”: BIOS ustawia
+go sam (`OUT 8051h,82h` pod `E000:0316`), kasuje go tylko reset ASIC-a — przycisk Reset
+albo utrata zasilania — a impuls `MRST` przy wybudzaniu go nie rusza. Kod startowy
+(`E000:0010`–`0162`) rozróżnia po nim, razem z dwoma słowami w obszarze danych BIOS-u,
+rodzaje restartu i zapisuje wynik w `0040:0124`:
+
+| `0040:0124` | Restart | Co dalej |
+|---|---|---|
+| `80h` | zimny start (RAM utracony) | formatowanie dysku `C:` |
+| `40h` | przycisk Reset | godzina cofnięta do północy (`E000:0403`) |
+| `20h` | Ctrl-Alt-Del | godzina biegnie dalej |
+| `10h` | skok programu na `FFFF:0000` | programowy zimny start |
+
+Do 1.02 emulator, za MAME, brał ten bit z zatrzasku wybudzenia, więc Ctrl-Alt-Del szło
+ścieżką przycisku Reset: czekało na najbliższe NMI zegara — do 128 sekund — i cofało zegar do północy, a skok programu na `FFFF:0000` dawał ciepły restart
+zamiast zimnego.
 
 ## Co zimny start zostawia w pamięci
 

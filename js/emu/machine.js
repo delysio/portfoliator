@@ -19,11 +19,37 @@ import { take, put, copyBytes, intoBytes, takeCard, putCard, STATE_VERSION } fro
 
 export const CPU_CLOCK = 4915200;
 
-// ROM_B bus selector values (port 0x8051).
+// What the card window at C0000h shows, derived from port 0x8051. The values are
+// the bit patterns the BIOS writes to select each one (E000:0029, E000:0041).
 const ROM_APP = 0b000;
-const ROM_EXT = 0b010;
 const CCM_A   = 0b011;
 const CCM_B   = 0b111;
+
+// Port 0x8051, Control 1, as x86vet's "Undocumented Atari Portfolio" lays it out
+// and as the ROM uses it: bit 0 enables a card, bit 1 is the card size (1 = 128
+// KB), bit 2 picks the slot - 0 for A:, 1 for NCC1 on the expansion port (drive
+// B: or an expansion ROM, told apart by the peripheral's own port 807Ch). Bit 7
+// is the ASIC's "initialised" flag, see asicReady.
+//
+// Up to 1.02 this followed MAME, which reads bit 1 alone as "external ROM": the
+// BIOS writes 82h at boot (E000:0316), and the window then showed zeroes until
+// the next read-modify-write - which only cleared bit 1 because the read was
+// made to hide it. With the book's layout there is nothing to hide.
+const CTRL1_ENABLE = 0x01, CTRL1_SLOT_B = 0x04, CTRL1_BITS = 0x07;
+const ASIC_READY = 0x80;
+
+/** The window selection a value written to 0x8051 makes. */
+function windowFor(ctrl1) {
+  if (!(ctrl1 & CTRL1_ENABLE)) return ROM_APP;
+  return (ctrl1 & CTRL1_SLOT_B) ? CCM_B : CCM_A;
+}
+
+// Port 0x8050 bit 3, written: NMI enable. The ROM clears it around reading the
+// time (E000:2B79 / E000:2B8A), because CLI does not hold off an NMI and the
+// handler changes the very words being read; and once more, after CLI, on its
+// way to OFF mode (E000:2063). A clock NMI that comes while it is clear waits in
+// the ASIC and is taken the moment the bit is set again.
+const NMI_ENABLE = 0x08;
 
 // The card window in the CPU map is 128 KB and does not grow. A larger card is
 // made of 128 KB pages, selected by writing the page number to offset 000Ah of
@@ -47,14 +73,17 @@ const CCM_B   = 0b111;
 const CARD_WINDOW = 0x20000;
 const CARD_PAGE_REGISTER = 0x0A;
 
-// The maskable sources, as bits of the pending (8050h read) and enable (8050h
-// write) registers. The bit numbers are the ones the BIOS itself sets: 0Ah at the
-// prompt - keyboard and external - and 10h on top of that while it has a card
-// selected (E000:05E6). The clock tick is not among them, because it is not a
-// maskable interrupt at all: see raiseNmi().
+// The interrupt sources, as bits of the pending register `ip`. The two the ASIC
+// itself raises use the bit numbers of their enables in 8050h: keyboard bit 1,
+// card bit 4, which the BIOS sets while it has a card selected (E000:05E6). The
+// external one keeps bit 3 only as a slot in `ip`: EINT is ORed with the ASIC's
+// interrupt line on the board (an HC74 state machine acknowledges it), so no
+// 8050h bit masks it - bit 3 there is the NMI enable. The clock tick is not
+// among these, because it is the NMI: see raiseNmi().
 const INT_KEYBOARD = 1, INT_EXTERNAL = 3, INT_CARD = 4;
 const INTERRUPT_VECTOR = { [INT_KEYBOARD]: 0x09, [INT_CARD]: 0x15 };
 const INT_SOURCES = [INT_KEYBOARD, INT_EXTERNAL, INT_CARD];
+const ASIC_MASKED = (1 << INT_KEYBOARD) | (1 << INT_CARD);
 
 // Why a reset pulse was a power-up, as the BIOS reads it back at 0x8041. Bit 0
 // is a key; bit 1 is the clock's NMI, which is how a machine in OFF mode keeps
@@ -84,9 +113,9 @@ const VRAM_OFFSET = RAM_SIZE - 0x1000;   // 0x1F000
 // `sysRom` is out because it is the same three images on both sides of a
 // restore; `bus` is out because it is a bundle of bound methods; the device
 // objects are out because they answer for themselves, one level down.
-const STATE = ['ip', 'ie', 'tickCount', 'romB', 'contrast',
+const STATE = ['ip', 'ie', 'tickCount', 'romB', 'ctrl1', 'asicReady', 'contrast',
                'poweredOff', 'powerOffCause', 'powerUpLatch', 'batteryConfig',
-               'nmiLatched', 'offService', 'standbyPeriods', 'standbyExtra',
+               'nmiLatched', 'nmiPending', 'offService', 'standbyPeriods', 'standbyExtra',
                'systemTickEnabled', 'systemTickFast',
                'cycleCount', 'cyclesToHalfSecond'];
 
@@ -124,9 +153,25 @@ export class Machine {
     this.expansion = null;
 
     this.ip = 0;                // interrupt pending
-    this.ie = 0;                // interrupt enable mask
+    this.ie = 0;                // 8050h as written: enables, NMI enable, and what reads back
     this.tickCount = 0;         // 2 Hz ticks since the last NMI - what 8040h reads
-    this.romB = ROM_APP;
+    this.romB = ROM_APP;        // the window selection, derived from ctrl1
+    this.ctrl1 = 0;             // 8051h bits 0-2 as written
+
+    // 8051h bit 7: the ASIC has been initialised. The BIOS sets it itself (82h at
+    // E000:0316, or bit 7 alone on its way back to OFF after a battery change,
+    // E000:00D6) and only an ASIC reset clears it - the reset button, or the power
+    // going - while the MRST pulse of a wake leaves it be. The start-up code reads
+    // it to tell its resets apart and writes the answer to 0040:0124h:
+    //   E000:00A6  clear: the reset button (40h) - the time is zeroed (E000:0403);
+    //              set, with 1234h at 0040:0072h: Ctrl-Alt-Del (20h); set without
+    //              it: a program's jump to FFFF:0000, a software cold start (10h);
+    //   E000:00D1  after a power-down, clear means the batteries were changed and
+    //              the machine goes straight back to OFF; set means a wake.
+    // Up to 1.02 this bit came from the wake latch instead, so Ctrl-Alt-Del took
+    // the reset-button path: it waited for the next clock NMI, up to 128 seconds,
+    // and set the clock back to midnight.
+    this.asicReady = 0;
     this.contrast = 0;
     this.poweredOff = false;
     this.powerOffCause = null;    // only 'off' now; a snapshot may still say 'standby'
@@ -140,6 +185,8 @@ export class Machine {
     // ROM does as its first act (E000:1D0F). An NMI is taken on the rising edge,
     // so a period that comes round before that read does not make a second one.
     this.nmiLatched = false;
+    // ...and one that came while 8050h bit 3 was clear, waiting to be taken.
+    this.nmiPending = false;
 
     // OFF mode with the CPU running: the clock's NMI has pulsed MRST and the BIOS
     // is updating the time and looking for an alarm, after which it nearly always
@@ -163,8 +210,9 @@ export class Machine {
     this.standbyPeriods = 0;
     this.standbyExtra = 0;
 
-    // Battery/boot configuration, matching MAME's BATTERY port.
-    // bit 0: 1 = battery normal, bit 1: 1 = cold boot
+    // Battery configuration, from MAME's BATTERY port. Bit 0: 1 = battery normal,
+    // which is 8051h bit 6. Bit 1 was MAME's "cold boot" and drove 8051h bit 7; that
+    // bit is now asicReady, and a cold start is cold because its RAM is.
     this.batteryConfig = 0x01;
 
     // DIP's technical reference (INT 61h Fn 1Eh) gives two tick rates: once a
@@ -277,6 +325,22 @@ export class Machine {
     if (!('cyclesToHalfSecond' in s) && 'cyclesToCounter' in s) this.cyclesToHalfSecond = s.cyclesToCounter;
     if (this.powerOffCause === 'standby') { this.poweredOff = false; this.powerOffCause = null; }
     this.ip &= INT_SOURCES.reduce((m, b) => m | (1 << b), 0);
+    this.adoptOldControl(s);
+  }
+
+  /**
+   * Snapshots up to 1.02 hold 8051h as MAME read it: a selector in `romB` and no
+   * flag of the ASIC's own. Any machine that was saved has booted, and booting
+   * is what sets the flag; the old selector values are the bits that were
+   * written, so they go through the new decoding - which turns MAME's "external
+   * ROM" (bit 1 alone) back into the application ROM it really was.
+   */
+  adoptOldControl(s) {
+    if (!('asicReady' in s)) this.asicReady = ASIC_READY;
+    if (!('ctrl1' in s)) {
+      this.ctrl1 = (s.romB ?? 0) & CTRL1_BITS;
+      this.romB = windowFor(this.ctrl1);
+    }
   }
 
   reset() {
@@ -285,10 +349,13 @@ export class Machine {
     this.tickCount = 0;
     this.cyclesToHalfSecond = HALF_SECOND;
     this.romB = ROM_APP;
+    this.ctrl1 = 0;
+    this.asicReady = 0;
     this.poweredOff = false;
     this.powerOffCause = null;
     this.powerUpLatch = 0;
     this.nmiLatched = false;
+    this.nmiPending = false;
     this.offService = false;
     this.standbyExtra = 0;
     this.systemTickFast = false;      // the BIOS re-selects it on every boot anyway
@@ -316,11 +383,8 @@ export class Machine {
         case CCM_A:
           return this.cardA ? this.cardA.data[cardOffset(this.cardA, addr)] : 0xFF;
         case CCM_B:
-          // NCC1 asserted: the card lives on the expansion port.
+          // NCC1 asserted: the card or expansion ROM lives on the expansion port.
           return this.expansion ? this.expansion.memRead(addr & 0x1FFFF) : 0xFF;
-        case ROM_EXT:
-        default:
-          return 0;
       }
     }
 
@@ -401,6 +465,7 @@ export class Machine {
             data = this.powerUpLatch & (WAKE_KEYBOARD | WAKE_NMI);
             this.powerUpLatch = 0;
             this.nmiLatched = false;
+            this.nmiPending = false;
           } else {
             // 2 Hz ticks since the last NMI. The BIOS adds this to the time it
             // keeps in RAM to get the time of day (E000:2B1C).
@@ -473,8 +538,18 @@ export class Machine {
           if (!(port & 1)) this.setTickRate((val & 1) !== 0);
           break;
         case 5:
-          if (port & 1) this.romB = val & 0x0F;
-          else { this.ie = val; this.checkInterrupt(); }
+          if (port & 1) {
+            this.ctrl1 = val & CTRL1_BITS;
+            this.romB = windowFor(this.ctrl1);
+            if (val & ASIC_READY) this.asicReady = ASIC_READY;
+          } else {
+            this.ie = val;
+            this.checkInterrupt();
+            if ((val & NMI_ENABLE) && this.nmiPending) {
+              this.nmiPending = false;
+              this.deliverNmi();
+            }
+          }
           break;
         case 6:
           this.contrast = val;
@@ -489,32 +564,32 @@ export class Machine {
     if (this.expansion) this.expansion.ioWrite(port, val, bcom);
   }
 
+  /**
+   * 8050h reads back as the control register it is, with bit 3 - the NMI enable
+   * when written - reporting the expansion port's drive (~NMD1) instead: the BIOS
+   * lists drive B: in its equipment word when it is set (E000:1DBA). MAME, and
+   * this emulator up to 1.02, read the pending interrupts here; the ROM does
+   * read-modify-writes on this port (E000:053C, E000:3D6F) and stores what it
+   * reads as its copy of the register (E000:0273), so with that reading the
+   * keyboard enable could be dropped on the way.
+   */
   irqStatusRead() {
-    // Bit 3 doubles as ~NMD1 from the expansion port; the BIOS reports a second
-    // drive (B:) in its equipment list when it is set.
     const nmd1 = this.expansion ? this.expansion.nmd1() : 1;
-    return (this.ip | ((nmd1 ? 0 : 1) << 3)) & 0xFF;
+    return ((this.ie & ~NMI_ENABLE) | ((nmd1 ? 0 : 1) << 3)) & 0xFF;
   }
 
+  /** 8051h: bits 0-2 as written, peripheral detect, battery, and the ASIC's own flag. */
   batteryRead() {
-    // Bits 0 and 2 read back part of what was written to the bus selector.
-    // Bit 1 is deliberately masked out: letting it through makes the BIOS wedge
-    // the external ROM select permanently (see the note in MAME's pofo.cpp).
-    let data = this.romB & 0b101;
+    let data = this.ctrl1;
     if (this.expansion && this.expansion.pdet()) data |= 0x20;
-    data |= (this.batteryConfig & 0x03) << 6;
-    // Bit 7 answers the BIOS's first question after a reset: is this a power-up
-    // at all? A cold start answers yes through batteryConfig; a wake from OFF
-    // mode answers it through the latch, which - unlike batteryConfig - clears
-    // itself, so a warm reset later in the session is not taken for a cold one.
-    if (this.powerUpLatch) data |= 0x80;
-    return data;
+    if (this.batteryConfig & 0x01) data |= 0x40;
+    return data | this.asicReady;
   }
 
   // ---- interrupts ---------------------------------------------------------
 
   checkInterrupt() {
-    if (this.cpu) this.cpu.setIRQ((this.ip & this.ie) !== 0);
+    if (this.cpu) this.cpu.setIRQ((this.ip & (this.ie & ASIC_MASKED | (1 << INT_EXTERNAL))) !== 0);
   }
 
   triggerInterrupt(level) {
@@ -570,12 +645,12 @@ export class Machine {
    * In OFF mode the CPU has no power, so the NMI pulses MRST instead and says so
    * in 8041h bit 1. The BIOS then runs the same time update from its reset path
    * (E000:0100), and either goes straight back to OFF or, with an alarm due,
-   * brings the session back.
+   * brings the session back. That wake goes by its own path in the ASIC and does
+   * not look at the NMI enable, which the BIOS clears on its way down.
+   *
+   * With the CPU powered, an NMI that finds 8050h bit 3 clear waits for it.
    */
   raiseNmi() {
-    if (this.nmiLatched) return;
-    this.nmiLatched = true;
-
     if (this.poweredOff) {
       if (this.powerOffCause !== 'off') return;
       this.masterReset(WAKE_NMI);
@@ -583,6 +658,13 @@ export class Machine {
       return;
     }
 
+    if (this.nmiLatched) return;
+    this.nmiLatched = true;
+    if (this.ie & NMI_ENABLE) this.deliverNmi();
+    else this.nmiPending = true;
+  }
+
+  deliverNmi() {
     this.holdInactivity();
     if (this.cpu) this.cpu.pulseNMI();
   }
@@ -670,7 +752,7 @@ export class Machine {
    */
   masterReset(source = WAKE_KEYBOARD) {
     const clock = { tickCount: this.tickCount, cyclesToHalfSecond: this.cyclesToHalfSecond,
-                    systemTickFast: this.systemTickFast };
+                    systemTickFast: this.systemTickFast, asicReady: this.asicReady };
     this.reset();
     Object.assign(this, clock);
     this.powerUpLatch = source;
@@ -742,4 +824,4 @@ export function cardPageWrite(card, addr, val) {
   return true;
 }
 
-export { ROM_APP, ROM_EXT, CCM_A, CCM_B, VRAM_OFFSET, RAM_SIZE, CARD_WINDOW };
+export { ROM_APP, CCM_A, CCM_B, VRAM_OFFSET, RAM_SIZE, CARD_WINDOW };

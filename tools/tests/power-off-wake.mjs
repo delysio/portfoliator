@@ -4,8 +4,9 @@
 // układ ASIC i pamięć RAM, procesor stoi bez napięcia. Powrót idzie więc przez
 // impuls MRST, czyli sprzętowy ciepły restart — a ROM zgadza się go wykonać
 // dopiero wtedy, gdy ASIC pokaże mu jedno i drugie: bit 7 w rejestrze 8051h
-// („to jest włączenie zasilania") oraz źródło wybudzenia w 8041h. Bez
-// któregokolwiek z nich BIOS wraca do trybu OFF w kilkanaście milisekund.
+// („ASIC zainicjowany" — BIOS ustawia go sam przy starcie, a MRST go nie kasuje)
+// oraz źródło wybudzenia w 8041h. Bez któregokolwiek z nich BIOS wraca do trybu
+// OFF w kilkanaście milisekund.
 //
 // Zestaw pilnuje też tego, co odróżnia wybudzenie od zimnego startu: RAM ma
 // przeżyć, więc plik zapisany przed OFF musi być czytelny po powrocie.
