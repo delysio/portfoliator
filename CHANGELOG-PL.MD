@@ -6,7 +6,49 @@ Format według [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/). Wpis oz
 numer wersji, data trafienia zmiany do gałęzi głównej oraz skrócony identyfikator
 commita. Hash pojawia się z jednym wpisem opóźnienia, bo commit nie zna własnego.
 
-## 1.03 — 2026-11-29
+## 1.04 — 2026-12-06
+
+### Dodane
+
+- **Drugi HPC-104, czyli 636 KB pamięci.** W części HPC-104 panelu karty jest nowy
+  przełącznik **Drugi HPC-104 (tylko pamięć)**: drugi moduł z przełącznikiem
+  w pozycji 2, którego 256 KB leży tuż za pamięcią pierwszego. Po **Zimnym starcie** BIOS
+  liczy 636 KB, `CHKDSK` pokazuje 651 264 bajty pamięci zamiast 389 120, a dysk `C:`
+  rośnie z 94 208 do 158 720 bajtów. Emulowana jest sama pamięć modułu: napęd `B:`
+  zostaje na pierwszym, bo nie wiadomo, jak dwa sloty kart dzieliłyby szynę. Pamięć
+  drugiego modułu zapisuje się w przeglądarce i w zrzutach stanu tak jak pamięć pierwszego;
+  zrzuty z wcześniejszych wersji wczytują się bez niej.
+- **`tools/memtest.com`, test pamięci modułów HPC-104.** Program DOS-owy (1107 bajtów),
+  który sprawdza pamięć modułów procesorem samego Portfolio, od `1F000h` do miejsca,
+  w którym BIOS kończy liczenie, i niczego przy tym nie niszczy: w tej pamięci leży dysk
+  `C:`, więc każdy bajt najpierw odkłada, a potem oddaje. Najpierw wpisuje numer do
+  każdego kilobajta i czyta je dopiero, gdy wszystkie są zapisane, co łapie moduł
+  odpowiadający pod cudzymi adresami. Potem przepuszcza każdy bajt przez March C-,
+  wzorce 55h/AAh i test adresu w adresie. Wypisuje pierwszy błędny adres razem z tym, co
+  zapisał i co odczytał. Z dwoma modułami trwa około 74 sekund czasu Portfolio, z jednym
+  37. Działa także na prawdziwym Portfolio.
+- **Podkatalogi na kartach pamięci.** Panel karty ma przycisk **Nowy katalog…**.
+  Kliknięcie nazwy katalogu wchodzi do niego, a `..` albo krok ścieżki nad listą wraca
+  wyżej. **Dodaj pliki…**, **pobierz** i **usuń** działają w katalogu, który pokazuje
+  lista, więc pliki nie muszą już trafiać do katalogu głównego, który mieści tylko 32,
+  64 albo 128 pozycji, zależnie od karty. Podkatalog rośnie o klaster, kiedy się
+  zapełni. **Usuń** przy katalogu kasuje go z całą zawartością, po pytaniu, w którym
+  pada, ile to plików i katalogów. Katalogi założone tutaj mają ten sam układ co
+  założone DIP-DOS-owym `MD`. Sprawdzone w obie strony na emulowanej maszynie: DIP-DOS
+  listuje, czyta, sprawdza i usuwa je poleceniami `DIR`, `TYPE`, `CHKDSK` i `RD`, a panel
+  odczytuje to, co zapisały DIP-DOS-owe `MD` i `COPY`.
+
+### Poprawione
+
+- **Wyłączenie i ponowne włączenie HPC-104 nie gubi już jego pamięci.** Emulator
+  zapominał pamięć modułu przy jego wyłączeniu, a po ponownym włączeniu przywracał ją
+  w stanie z chwili wczytania strony albo jako zera. Przy najbliższym zapisie ta kopia
+  zastępowała zapisaną w przeglądarce. Po przeliczeniu pamięci w niej leży dysk `C:`,
+  więc znikały razem z nią jego pliki.
+- **Licznik plików w panelu karty liczy tylko pliki.** Wcześniej wliczał też katalogi
+  i etykietę woluminu.
+
+## 1.03 — 2026-11-29 — `48b908f`
 
 ### Poprawione
 

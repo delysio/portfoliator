@@ -9,7 +9,7 @@
 
 export const EN_DICT = {
   'Zimny start z losową pamięcią RAM <em>Prawdziwe Portfolio budzi się z pamięcią pełną <b>resztek</b> — komórki trzymają ładunek jeszcze chwilę po wyjęciu baterii, a to, co przetrwa, nie jest ani zerami, ani dwa razy takie samo. Emulator domyślnie daje równiutkie zera, więc program, który czyta pamięć, zanim cokolwiek do niej zapisze, zachowuje się tu inaczej niż na sprzęcie — i różnicy nie widać, dopóki nie zaboli. Włącz, żeby <b>zimny start</b> wypełniał pamięć losowo: dwa uruchomienia przestaną być identyczne, a błąd zależny od śmieci w pamięci dostaje szansę ujawnić się również tutaj. Działa od <b>następnego zimnego startu</b> — przesypywanie pamięci pod działającym programem niczego by nie odtworzyło, tylko go wywróciło. Pamięci rozszerzenia (dysk B:) opcja nie rusza, tak samo jak zwykły zimny start.</em>':
-    'Cold start with random RAM <em>A real Portfolio wakes up with memory full of <b>leftovers</b> — the cells hold their charge for a while after the batteries come out, and what survives is neither zeros nor the same twice. This emulator hands out a tidy field of zeros by default, so a program that reads memory before writing anything to it behaves differently here than on hardware — and the difference stays invisible until it hurts. Switch this on to have a <b>cold start</b> fill memory at random: two runs stop being identical, and a fault that depends on rubbish in memory gets a chance to show up here as well. It takes effect from the <b>next cold start</b> — refilling memory under a running program would reproduce nothing, it would just topple it. The RAM on the expansion board (drive B:) is left alone, exactly as an ordinary cold start leaves it.</em>',
+    'Cold start with random RAM <em>A real Portfolio wakes up with memory full of <b>leftovers</b> — the cells hold their charge for a while after the batteries come out, and what survives is neither zeros nor the same twice. This emulator hands out a tidy field of zeros by default, so a program that reads memory before writing anything to it behaves differently here than on hardware — and the difference stays invisible until it hurts. Switch this on to have a <b>cold start</b> fill memory at random: two runs stop being identical, and a fault that depends on rubbish in memory gets a chance to show up here as well. It takes effect from the <b>next cold start</b> — refilling memory under a running program would reproduce nothing, it would just topple it. The RAM on the expansion module (drive B:) is left alone, exactly as an ordinary cold start leaves it.</em>',
   'Wierność układu LCD':
     'LCD controller fidelity',
   'Bierze wszystko — nierealistyczne':
@@ -121,6 +121,7 @@ export const EN_DICT = {
   'Utwórz i sformatuj': 'Create and format',
   'Wgraj obraz…': 'Load image…',
   'Dodaj pliki…': 'Add files…',
+  'Nowy katalog…': 'New directory…',
   'Pobierz obraz': 'Download image',
   'Wysuń': 'Eject',
   'Karta zapisywalna <em>Włączone domyślnie — Portfolio może na niej zapisywać, kasować i formatować pliki, tak jak na zwykłej karcie RAM. Odznacz tylko wtedy, gdy chcesz sprawdzić, jak zachowa się oprogramowanie na karcie tylko do odczytu (ROM/OTPROM) — Portfolio zobaczy wtedy próby zapisu jako błąd, dokładnie jak przy prawdziwej karcie tego typu.</em>':
@@ -137,6 +138,8 @@ export const EN_DICT = {
     '<b>WARNING!</b> Drive <code>B:</code> appears after an ordinary <b>Reset</b> — without one, <code>DIR B:</code> only says <code>Insert disk for drive B:</code>. The extra 256&nbsp;KB, on the other hand, is counted only on a <b>Cold start</b>: a warm Reset leaves the old figure, so <code>CHKDSK</code> goes on reporting 126&nbsp;976&nbsp;B instead of 389&nbsp;120&nbsp;B. A cold start <b>wipes drive C:</b>, so take off it whatever you want to keep first. Cards in slots A: and B: come through untouched.',
   'Zimny start (przelicz pamięć)': 'Cold start (recount the memory)',
   'Reset (podłącz napęd B:)': 'Reset (attach drive B:)',
+  'Drugi HPC-104 (tylko pamięć) <em>Drugi moduł, z przełącznikiem w pozycji 2, dokłada kolejne 256&nbsp;KB tuż za pamięcią pierwszego — razem BIOS liczy 636&nbsp;KB (<code>CHKDSK</code> pokaże 651&nbsp;264&nbsp;B). Tak jak przy pierwszym, pamięć liczy dopiero <b>Zimny start</b>. Emulowana jest sama pamięć: napęd <code>B:</code> zostaje na pierwszym module.</em>':
+    'A second HPC-104 (memory only) <em>A second module, with its switch at position 2, adds another 256&nbsp;KB right after the memory of the first — 636&nbsp;KB in all as the BIOS counts it (<code>CHKDSK</code> will show 651&nbsp;264&nbsp;B). As with the first, the memory is counted only on a <b>Cold start</b>. Only the memory is emulated: drive <code>B:</code> stays on the first module.</em>',
   'Nowa karta w slocie B:': 'New card in slot B:',
   'Karta zapisywalna <em>Tak samo jak w slocie A: odznacz, żeby udawać kartę tylko do odczytu.</em>':
     'Card is writable <em>As in slot A:, clear the box to play a read-only card.</em>',
@@ -318,8 +321,8 @@ export const EN_DICT = {
   'Własne oprogramowanie na karcie': 'Your own software on a card',
   'Karta pamięci → wybierz rozmiar → <b>Utwórz i sformatuj</b>.':
     'Memory card → pick a size → <b>Create and format</b>.',
-  '<b>Dodaj pliki…</b> — trafią do katalogu głównego karty.':
-    '<b>Add files…</b> — they land in the card\'s root directory.',
+  '<b>Dodaj pliki…</b> — trafią do katalogu, który pokazuje lista: na początku do głównego. <b>Nowy katalog…</b> zakłada w nim podkatalog, a kliknięcie nazwy katalogu do niego wchodzi.':
+    '<b>Add files…</b> — they land in the directory the list is showing, the root to begin with. <b>New directory…</b> makes a subdirectory there, and clicking a directory\'s name goes into it.',
   '<b>Reset</b> — DOS trzyma FAT w pamięci podręcznej i bez tego zobaczy starą zawartość.':
     '<b>Reset</b> — DOS caches the FAT and without one it goes on seeing the old contents.',
   'W emulatorze: <code>A:</code> żeby przejść na kartę, albo <code>COPY A:\\*.* C:\\</code>.':
@@ -341,10 +344,10 @@ export const EN_DICT = {
     'Card images in slots <code>A:</code> and <code>B:</code>',
   'przy każdej zmianie zawartości, także tej z poziomu DOS-u':
     'on every change of contents, DOS\'s own writes included',
-  '256 KB pamięci rozszerzenia HPC-104': 'The HPC-104\'s 256 KB of memory',
+  '256 KB pamięci rozszerzenia HPC-104 (i drugiego modułu, jeśli jest)': 'The HPC-104\'s 256 KB of memory (and the second module\'s, when fitted)',
   'jak wyżej': 'as above',
-  'Podłączony sprzęt (HPC-104, port równoległy, port szeregowy)':
-    'Fitted hardware (HPC-104, parallel port, serial port)',
+  'Podłączony sprzęt (HPC-104, drugi HPC-104, port równoległy, port szeregowy)':
+    'Fitted hardware (HPC-104, second HPC-104, parallel port, serial port)',
   'przy zmianie ustawienia': 'when the setting changes',
   'Pliki ROM': 'ROM files',
   'raz, przy pierwszym wskazaniu': 'once, when first supplied',
@@ -574,6 +577,13 @@ export const EN_DICT = {
     'Not enough room for "{0}": {1} clusters needed, {2} free.',
   'Katalog główny jest pełny (limit {0} pozycji).':
     'The root directory is full (the limit is {0} entries).',
+  'Na karcie nie ma katalogu {0}.': 'There is no directory {0} on the card.',
+  'Na karcie nie ma miejsca na kolejne pozycje katalogu.':
+    'There is no room on the card for more directory entries.',
+  'Istnieje już katalog o nazwie {0}.': 'There is already a directory called {0}.',
+  'Podaj nazwę katalogu.': 'Enter a directory name.',
+  'Nazwa {0} jest już zajęta.': 'The name {0} is already taken.',
+  'Na karcie nie ma miejsca na nowy katalog.': 'There is no room on the card for a new directory.',
 
   // ---- parallel port and file transfer ------------------------------------
   'Wysyłanie {0} ({1} B), w kolejce jeszcze {2}…': 'Sending {0} ({1} B), {2} still queued…',
@@ -811,8 +821,8 @@ export const EN_DICT = {
     'Machine state',
   'Zrzut stanu zamraża <b>całą maszynę</b> w tej chwili, w której jest: procesor w połowie programu, zawartość ekranu, pamięć, karta, licznik czasu, kolejka klawiatury. Wczytanie stawia ją z powrotem dokładnie tam — bez rozruchu, bez czekania, z tym samym obrazem na wyświetlaczu. To nie to samo, co pamięć podtrzymywana bateryjnie, która zapisuje się sama: tamta przechowuje <b>dysk C:</b> i przeżywa wyłączenie, ale po włączeniu Portfolio startuje od nowa.':
     'A snapshot freezes the <b>whole machine</b> exactly where it stands: the CPU midway through a program, what is on the screen, memory, the card, the clock, the keyboard queue. Loading one puts it straight back there — no boot, no waiting, the same picture on the display. This is not the same thing as the battery-backed memory that saves itself: that one holds <b>drive C:</b> and survives being switched off, but the Portfolio still starts from scratch when it comes back on.',
-  'Przydaje się wszędzie tam, gdzie liczy się powrót do tego samego miejsca: przed czymś, co może się nie udać, w połowie długiego arkusza, albo żeby odłożyć pracę na jutro. <em>Uwaga: stan zapisany z wpiętym rozszerzeniem pamięci albo z inną płytą w porcie wraca razem z nią — wczytanie przestawia sprzęt tak, jak był w chwili zapisu.</em>':
-    'It earns its keep anywhere getting back to the same place matters: before something that might go wrong, halfway through a long spreadsheet, or to put the work down until tomorrow. <em>Note: a state saved with the memory expansion fitted, or with a different board in the port, comes back with it — loading rearranges the hardware to match the moment it was saved.</em>',
+  'Przydaje się wszędzie tam, gdzie liczy się powrót do tego samego miejsca: przed czymś, co może się nie udać, w połowie długiego arkusza, albo żeby odłożyć pracę na jutro. <em>Uwaga: stan zapisany z wpiętym rozszerzeniem pamięci albo z innym modułem w porcie wraca razem z nim — wczytanie przestawia sprzęt tak, jak był w chwili zapisu.</em>':
+    'It earns its keep anywhere getting back to the same place matters: before something that might go wrong, halfway through a long spreadsheet, or to put the work down until tomorrow. <em>Note: a state saved with the memory expansion fitted, or with a different module in the port, comes back with it — loading rearranges the hardware to match the moment it was saved.</em>',
   'Gniazdo 1':
     'Slot 1',
   'Gniazdo 2':
@@ -940,6 +950,16 @@ export const EN_DICT = {
   'Brak karty': 'No card',
   'Brak karty w slocie {0}.': 'No card in slot {0}.',
   'Nie dodano pliku': 'File not added',
+  'Katalog:': 'Directory:',
+  'Usunąć katalog {0} z karty {1}?': 'Delete directory {0} from card {1}?',
+  'Razem z całą zawartością: {0} plik(ów) i {1} katalog(ów). Tego nie da się cofnąć.':
+    'Along with everything in it: {0} file(s) and {1} directory(-ies). This cannot be undone.',
+  'Katalog jest pusty. Tego nie da się cofnąć.': 'The directory is empty. This cannot be undone.',
+  'Nowy katalog': 'New directory',
+  'Katalog powstanie w {0}. Nazwa jak w DOS-ie: do 8 znaków, opcjonalnie kropka i 3 znaki rozszerzenia.':
+    'The directory will be created in {0}. A DOS name: up to 8 characters, optionally a dot and a 3-character extension.',
+  'Utwórz': 'Create',
+  'Nie utworzono katalogu': 'Directory not created',
   'Pliki z obecnej karty przepadną, chyba że najpierw ją pobierzesz.':
     'The files on the current card will be lost unless you download it first.',
   '· w kolejce {0} B': ' · {0} B queued',

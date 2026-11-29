@@ -3,7 +3,7 @@
 // `state.mjs` sprawdza sam mechanizm — że zrzut niczego nie gubi. Ten zestaw
 // sprawdza to, czego tamten dotknąć nie może: czy **worker** składa i przyjmuje
 // stan poprawnie. To jest osobne pytanie, bo w workerze siedzi wszystko, czego
-// maszyna o sobie nie wie: która płyta jest wpięta, czy zamontowane jest
+// maszyna o sobie nie wie: który moduł jest wpięty, czy zamontowane jest
 // rozszerzenie pamięci, jakie numery pokoleń mają karty i czy po odtworzeniu
 // pętla emulacji wraca do biegu.
 //
@@ -90,7 +90,7 @@ check(!!zrzut && !!zrzut.state, 'worker odsyła stan na żądanie');
 check(!!zrzut && zrzut.slot === 'test', 'odpowiedź niesie nazwę gniazda, o które pytano',
       zrzut ? `slot="${zrzut.slot}"` : '');
 check(!!zrzut && zrzut.state.peripheral === 'serial' && zrzut.state.hpc104 === true,
-      'zrzut zapamiętuje wpiętą płytę i rozszerzenie pamięci',
+      'zrzut zapamiętuje wpięty moduł i rozszerzenie pamięci',
       zrzut ? `${zrzut.state.peripheral}, hpc104=${zrzut.state.hpc104}` : '');
 check(!!zrzut && !!zrzut.state.machine && !!zrzut.state.machine.cpu,
       'w zrzucie jest maszyna razem z procesorem');
@@ -185,7 +185,7 @@ const przejęte = zNumerem.find((m) => m.type === 'stateRestored');
 check(!!przejęte && !!przejęte.cardA && przejęte.cardA.data[0x1000] === 0x77 && przejęte.cardA.writable === true,
       'potwierdzenie odtworzenia niesie kartę A z zapisu');
 check(!!przejęte && przejęte.genA === 5 && przejęte.cardB === null,
-      'i numer, pod którym ją przyjąć; gniazda B bez płyty nie ma',
+      'i numer, pod którym ją przyjąć; gniazda B bez modułu nie ma',
       przejęte ? `genA=${przejęte.genA}, cardB=${przejęte.cardB}` : '');
 send({ type: 'saveState' });
 const poNumerze = jeden('card');

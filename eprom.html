@@ -86,6 +86,17 @@
     kartę.</p>
 </main>
 
+<!-- js/ui/confirm.js serves both pages, so both carry its two dialogs. -->
+<dialog id="dlg-prompt" class="modal confirm">
+  <h2 id="prompt-title"></h2>
+  <p id="prompt-text"></p>
+  <input type="text" id="prompt-input" autocomplete="off" spellcheck="false">
+  <div class="row confirm-actions">
+    <button type="button" id="prompt-cancel" data-i18n>Anuluj</button>
+    <button type="button" id="prompt-ok" class="primary"></button>
+  </div>
+</dialog>
+
 <dialog id="dlg-confirm" class="modal confirm">
   <h2 id="confirm-title"></h2>
   <p id="confirm-text"></p>

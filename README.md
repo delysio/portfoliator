@@ -85,8 +85,8 @@ all stays on the user's machine and goes away with the site's data.
 |---|---|---|
 | NVRAM — the `C:` drive with files and DOS settings | every 5 s and when the tab is hidden | tab |
 | Card images in slots `A:` and `B:` | on every change, including DOS's own writes | tab |
-| The HPC-104 expansion's 256 KB | as above | tab |
-| Fitted hardware (HPC-104, parallel, serial) | when the setting changes | tab |
+| The HPC-104 expansion's 256 KB (and the second module's, when fitted) | as above | tab |
+| Fitted hardware (HPC-104, second HPC-104, parallel, serial) | when the setting changes | tab |
 | ROM files | once, when first supplied | shared |
 | Machine state snapshots — three slots | only on request | tab |
 
@@ -221,6 +221,8 @@ tools/tests/            test suites (CPU, LCD, inspector, interface, serial port
 tools/pdftext.mjs       text extraction from scanned PDFs with an OCR layer
 tools/build-auxwait.mjs AUXWAIT.COM generator (source listing in comments)
 tools/auxwait.com       DOS program raising the AUX silence timeout
+tools/build-memtest.mjs MEMTEST.COM generator, with a small assembler (the listing is the source)
+tools/memtest.com       DOS program testing the HPC-104 modules' memory
 ```
 
 The core lives in a Web Worker and talks to the main thread over `postMessage`.
@@ -522,7 +524,7 @@ count, the keyboard queue, where the clock stands between two NMIs.
 
 A snapshot also carries the **fitted hardware**, and that is not decoration: a state saved
 with the memory expansion in place has to come back with it, or drive `B:` disappears
-along with its contents. Loading therefore rebuilds the board chain before restoring the
+along with its contents. Loading therefore rebuilds the module chain before restoring the
 state, and tells the page what ended up fitted — so the switches in the interface do not
 describe hardware the machine no longer has.
 
@@ -1165,7 +1167,7 @@ The emulator implements the two in the middle. The rest is recorded so that addi
 another peripheral does not mean guessing a number — or taking one out of a
 reserved range.
 
-For peripherals that imitate the serial or parallel board, the BIOS has a separate
+For peripherals that imitate the serial or parallel module, the BIOS has a separate
 door: `INT 61h` `1Bh` (*Set Peripheral ID byte*) tells it to treat a foreign
 identifier as one of those two.
 
@@ -1224,7 +1226,7 @@ ROM's own arithmetic, not the emulator's.
 enabled — in the middle of reading a sector, in practice — raises `INT 15h`. The ROM's
 handler at `E000:1CCC` ends the read, and DOS reports `Data error reading drive A:`.
 At the prompt the window shows the application ROM and the card simply goes. Slot `B:`
-on the HPC-104 does not raise it: how that board reports a removal is not known.
+on the HPC-104 does not raise it: how that module reports a removal is not known.
 
 The toggle **System → Portfolio clock** stops the whole chain, for anyone who wants
 that — the Portfolio's time, its alarms and the automatic power-off stand still with it.
@@ -1312,7 +1314,7 @@ field of zeros. The difference stays invisible until it is not.
 SRAM from the platform's generator instead, so two cold starts differ. It takes effect
 from the next cold start, not the moment it is switched on: refilling memory under a
 running program would reproduce nothing, it would only topple it. The RAM on the
-expansion board — drive B: — is left alone, exactly as an ordinary cold start leaves it.
+expansion module — drive B: — is left alone, exactly as an ordinary cold start leaves it.
 On by default, because the machine should behave like the hardware.
 
 What it does **not** do is fix anything. It is a way of reproducing faults, not curing
@@ -1482,8 +1484,12 @@ The card panel has a built-in FAT12 file manager, so there's no need to format
 anything from DOS:
 
 1. **Create and format** a card (32, 64, or 128 KB).
-2. **Add files…** — pick files from disk; they land in the card's root
-   directory.
+2. **Add files…** — pick files from disk; they land in the directory the
+   list is showing — the root to begin with.
+   **New directory…** makes a subdirectory there; click a directory's name to
+   go into it, and `..` or a step of the path above the list to come back up.
+   A directory's **delete** removes it with everything in it, after saying
+   how many files and directories that is.
 3. **Reset** — DOS caches the FAT in memory, so after changing the card's
    contents from the host side it has to be reloaded.
 4. In the emulator: `A:` to switch to the card, or `COPY A:\*.* C:\` to copy
@@ -1494,7 +1500,13 @@ next to each entry), and the whole image can be saved with the "Download
 image" button.
 
 Names are converted to 8.3 uppercase; disallowed characters become `_`. The
-root directory holds 32 / 64 / 128 entries depending on card size.
+root directory holds 32 / 64 / 128 entries depending on card size; a
+subdirectory has no such limit — it grows by a cluster whenever it fills, the
+way DOS grows one. A directory made here has the same layout as one made by
+DIP-DOS's own `MD` (`.` and `..`, the rest of the cluster zeroed), and the
+other way round: `tools/tests/card-dirs.mjs` has DIP-DOS read our directories
+with `DIR`, `TYPE`, `CHKDSK` and `RD`, and reads back what its `MD` and `COPY`
+wrote.
 
 `formatCard()` in [`js/ui/fat12.js`](js/ui/fat12.js) reproduces, **byte for
 byte**, the exact format that `FORMAT A:` from ROM writes — verified for all
@@ -1608,7 +1620,7 @@ the same `5Ah` read at a shifted phase.
 
 ## Serial interface (HPC-102)
 
-An 82C50A on the expansion port. Since both boards answer the same identifier
+An 82C50A on the expansion port. Since both modules answer the same identifier
 query, only one can be plugged in at a time — in the emulator, just like on
 the desk.
 
@@ -1926,7 +1938,7 @@ produces 7 DTMF pairs, ~102 ms tone and ~102 ms gap, decoding back to
 
 ## Memory expansion (HPC-104)
 
-The board does three things at once: it adds a **second card slot** (drive
+The module does three things at once: it adds a **second card slot** (drive
 `B:`), **256 KB of its own RAM** mapped straight into the address space, and
 it has a **pass-through**, so a printer or serial port keeps working plugged
 in behind it. That's why in the emulator HPC-104 doesn't claim the expansion
@@ -1935,13 +1947,13 @@ plugs in behind it.
 
 | Range | Role |
 |---|---|
-| `1F000h`–`5EFFFh` | board RAM, unit 1 (switch position) |
-| `5F000h`–`9EFFFh` | board RAM, unit 2 |
+| `1F000h`–`5EFFFh` | module RAM, unit 1 (switch position) |
+| `5F000h`–`9EFFFh` | module RAM, unit 2 |
 | `807Ch` | write, bit 0: NCC1 — card slot gate |
 
 Measured on the original ROM:
 
-- `CHKDSK` reports **126,976 B** without the board and **389,120 B** with
+- `CHKDSK` reports **126,976 B** without the module and **389,120 B** with
   it, exactly `+256 KB` — DOS counts the entire added memory. A card in slot
   B has nothing to do with it: the result is identical with an empty slot;
 - the RAM disk `C:` grows along with memory, since the system carves it out
@@ -1949,12 +1961,58 @@ Measured on the original ROM:
   93,696 B`;
 - **unit 2 doesn't grow memory** (still `126,976 B`): it leaves a gap
   between `1F000h` and `5F000h`, and the BIOS stops counting at the first
-  gap. This switch position only makes sense as a second board next to a
+  gap. This switch position only makes sense as a second module next to a
   first one;
+- **two modules**, unit 1 and unit 2 behind it, give the BIOS **636 KB**:
+  `CHKDSK` reports **651,264 B**, and drive `C:` grows to 158,720 B — and
+  moves into the second module's RAM, which is why the `PERMDATA.DAT` reader
+  joins both modules' memory;
 - `DIR B:` lists files, `COPY A:*.* B:` works both ways, and a printer
   plugged in behind the pass-through still catches bytes;
-- without the board, `DIR B:` gives `Insert disk for drive B:` — DOS's
+- without the module, `DIR B:` gives `Insert disk for drive B:` — DOS's
   phantom second drive on a single-drive machine, not a real slot.
+
+The second module is the **Second HPC-104 (memory only)** switch in the
+first module's panel. Only its memory is emulated: its card slot would answer the
+same `807Ch` latch and the same `C0000h` window as the first module's, and how
+two slots share them on the real bus is not known — so drive `B:` stays on
+the first module, and the second one passes the card side straight through.
+Like the first module's memory, it is counted on a **Cold start**.
+
+### Testing the memory: `tools/memtest.com`
+
+`MEMTEST.COM` (1,107 bytes, built by `tools/build-memtest.mjs`) tests the
+modules' memory from the Portfolio's own processor, from `1F000h` up to where
+the BIOS stops counting (`INT 12h`). Copy it to a card and run `A:MEMTEST`; it
+works on real hardware too. Nothing is destroyed: drive `C:` lives in this
+memory, so every byte is saved before it is touched and put back afterwards,
+with maskable interrupts off in the meantime. Its messages are Polish written
+without diacritics, because the Portfolio has no Polish letters.
+
+1. **Addresses** — every 1 KB block gets its number (and the number's
+   complement) in its first four bytes, and the numbers are read back only
+   once all of them are written. A block answering for another one — a module
+   that decodes too few address lines, two modules on the same switch
+   position — shows up here.
+2. **Cells**, block by block: March C- with `00h`/`FFh`, `55h` and `AAh`
+   fills, then address in address (byte `i` holds `lo(i) + hi(i) +` the block
+   number, then the complement), which catches any of `A0`–`A9` decoded
+   wrongly.
+
+It prints the range, one line per phase, the error count and the first
+failing address with what was written and what came back. The exit code is 0
+for no errors and 1 for errors. With two modules: `Zakres: 1F000-9EFFF, 512 KB`, `Wynik: OK`
+after about 74 seconds of Portfolio time (37 with one module).
+
+The `memtest` test suite runs it in DIP-DOS with every arrangement of modules,
+checks that the modules' memory is byte for byte the same afterwards, and
+injects three faults after boot: a stuck bit at `7A123h`, a second module
+ignoring `A17` and a first module ignoring `A5`. Each is found at the right
+address. The same suite also writes every byte from `1F000h` to `9EFFFh`
+through the bus the CPU uses and checks that it lands in the right cell of
+the right module. A fault present at a cold start never gets as far as
+MEMTEST: the BIOS's own power-on test fills memory with `55AAh` and, on the
+emulated machine, halts with a blank screen.
 
 One deliberate departure from MAME: `hpc104.cpp` leaves `nmd1()` at the
 interface's default value (1), and at 1 the ROM **doesn't mount `B:` at
@@ -1969,6 +2027,8 @@ read error instead of a phantom. So this device asserts NMD1.
 - **Portfolio 2** (`pofo2`, F82C425, 640×200).
 - **Card removal in slot `B:`** does not raise `INT 15h`: how the HPC-104 reports it is
   not known (see [Interrupts](#interrupts)).
+- **The second HPC-104's card slot** — only its memory is emulated (see
+  [Memory expansion](#memory-expansion-hpc-104)).
 
 ## Author
 

@@ -692,6 +692,18 @@ table.files button {
   font-size: 0.78rem;
 }
 
+/* Directory names and the path above the list are links into the card's tree,
+   not actions, so they read as text the size of the rest of the row. */
+table.files button.linklike,
+.card-path button.linklike {
+  padding: 0;
+  margin: 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: inherit;
+}
+.card-path { font-family: ui-monospace, Consolas, monospace; }
+dialog.modal.confirm input[type="text"] { width: 100%; margin-top: 0.75rem; }
+
 /* Inspector panes. Monospaced, scrolling on their own, and dark enough that a
    long hex dump does not glow at the reader. */
 pre.insp {

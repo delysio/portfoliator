@@ -13,6 +13,15 @@
 //   0x5F000-0x9EFFF  on-board RAM, unit 2
 //   0x807C           write, bit 0: NCC1 out - enables the card slot
 //
+// Two boards stack: the second, with its switch at unit 2, carries on where the
+// first one's RAM ends, and the BIOS counts 124 + 256 + 256 = 636 KB. Only the
+// memory of the second board is modelled - its card slot would answer the same
+// 807Ch latch and the same C0000h window as the first, and how two slots share
+// them on the real bus is not known - so a board built with `slot: false`
+// passes the card side straight through to whatever sits behind it. The second
+// board alone, without the first, adds nothing: the BIOS stops counting at the
+// hole below 5F000h.
+//
 // One deliberate divergence from MAME's hpc104.cpp: that implementation leaves
 // nmd1() at the interface default of 1, and with 1 the ROM never mounts B: at
 // all. Measured against the real ROM here, asserting NMD1 is exactly what makes
@@ -34,12 +43,14 @@ export class HPC104 {
    * @param {object}     [opts]
    * @param {1|2}        [opts.unit]  which address window the board answers on
    * @param {Uint8Array} [opts.ram]   restored contents of the on-board RAM
+   * @param {boolean}    [opts.slot]  false for a board that only adds memory
    */
   constructor(opts = {}) {
     this.unit = opts.unit === 2 ? 2 : 1;
     this.base = UNIT_BASE[this.unit];
     this.ram = opts.ram && opts.ram.length === RAM_SIZE ? opts.ram : new Uint8Array(RAM_SIZE);
     this.ramDirty = false;
+    this.hasSlot = opts.slot !== false;
 
     this.cardB = null;         // { data, writable, dirty }
     this.ncc1Out = false;
@@ -85,20 +96,23 @@ export class HPC104 {
 
   // Active low, and this is the whole point of the board: asserted means the
   // BIOS lists a second drive.
-  nmd1() { return 0; }
+  nmd1() {
+    if (this.hasSlot) return 0;
+    return this.next ? this.next.nmd1() : 1;
+  }
 
   eack() { return this.next ? this.next.eack() : 0xFF; }
 
   /** The C0000h window when the bus selector asks for the expansion card. */
   memRead(addr) {
-    if (this.ncc1Out && this.cardB) {
+    if (this.hasSlot && this.ncc1Out && this.cardB) {
       return this.cardB.data[cardOffset(this.cardB, addr)];
     }
     return this.next ? this.next.memRead(addr) : 0xFF;
   }
 
   memWrite(addr, val) {
-    if (this.ncc1Out && this.cardB) {
+    if (this.hasSlot && this.ncc1Out && this.cardB) {
       // A page selection is not storage, so it counts even on a read-only card.
       if (cardPageWrite(this.cardB, addr, val)) return;
       if (this.cardB.writable) {
@@ -136,7 +150,7 @@ export class HPC104 {
   }
 
   ioWrite(port, val, bcom) {
-    if (!bcom && (port & 0x0F) === 0x0C) this.ncc1Out = !!(val & 0x01);
+    if (this.hasSlot && !bcom && (port & 0x0F) === 0x0C) this.ncc1Out = !!(val & 0x01);
     if (this.next) this.next.ioWrite(port, val, bcom);
   }
 
@@ -146,7 +160,9 @@ export class HPC104 {
 
   // ---- host side ----------------------------------------------------------
 
-  insertCard(data, writable) { this.cardB = { data, writable, dirty: false, page: 0 }; }
+  insertCard(data, writable) {
+    if (this.hasSlot) this.cardB = { data, writable, dirty: false, page: 0 };
+  }
   ejectCard() { this.cardB = null; }
 
   // Forwarded so the printer buffer keeps working through the pass-through.

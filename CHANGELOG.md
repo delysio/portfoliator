@@ -7,7 +7,49 @@ is marked by a version number, by the date the change reached the main branch, a
 by the short commit hash. The hash arrives one entry late, because a commit cannot
 know its own.
 
-## 1.03 — 2026-11-29
+## 1.04 — 2026-12-06
+
+### Added
+
+- **A second HPC-104, for 636 KB of memory.** The card panel's HPC-104 section has a new
+  switch, **Second HPC-104 (memory only)**: a second module with its switch at position 2,
+  whose 256 KB sits right after the first module's. After a **Cold start** the BIOS counts
+  636 KB, `CHKDSK` reports 651,264 bytes of memory instead of 389,120, and drive `C:` grows
+  from 94,208 to 158,720 bytes. Only the module's memory is emulated: drive `B:` stays on
+  the first module, because how two card slots would share the bus is not known. The
+  second module's memory is kept in the browser and in saved states like the first's;
+  states saved by earlier versions load without it.
+- **`tools/memtest.com`, a memory test for the HPC-104 modules.** A 1,107-byte DOS program
+  that checks the modules' memory from the Portfolio's own processor, from `1F000h` up to
+  where the BIOS stops counting, without destroying it: drive `C:` lives in that memory,
+  so every byte is saved first and put back afterwards. It first writes a number into
+  every kilobyte and reads them back only once all of them are written, which catches a
+  module answering for someone else's addresses. Then it runs March C-, 55h/AAh and
+  address-in-address on every byte. It prints the first failing address with what was
+  written and what came back. With two modules it takes about 74 seconds of Portfolio
+  time, 37 with one. It runs on a real Portfolio too.
+- **Subdirectories on memory cards.** The card panel has a **New directory…** button.
+  Clicking a directory's name goes into it, and `..` or a step of the path above the list
+  goes back up. **Add files…**, **download** and **delete** work in the directory the
+  list shows, so files no longer have to go into the root, which holds only 32, 64 or
+  128 entries depending on the card. A subdirectory grows by a cluster whenever it fills.
+  **Delete** next to a directory removes it with everything in it, after saying how many
+  files and directories that is. Directories made here have the same layout as those
+  made by DIP-DOS's own `MD`. Checked both ways on the emulated machine: DIP-DOS lists,
+  reads, checks and removes them with `DIR`, `TYPE`, `CHKDSK` and `RD`, and the panel
+  reads back what DIP-DOS's `MD` and `COPY` wrote.
+
+### Fixed
+
+- **Switching the HPC-104 off and on again no longer loses its memory.** The emulator
+  forgot the module's memory when the module was switched off, and switching it back on
+  brought back the memory as it was when the page was loaded, or zeros. That copy then
+  replaced the one kept in the browser at the next save. Drive `C:` lives in that memory
+  once the module has been counted, so its files went with it.
+- **The file count on the card panel counts files only.** It used to include
+  directories and the volume label.
+
+## 1.03 — 2026-11-29 — `48b908f`
 
 ### Fixed
 

@@ -79,6 +79,11 @@ let peripheral = 'none';
 let expansion = null;              // HPC-104, when fitted
 let hpc104Fitted = false;
 let hpc104Ram = null;              // restored contents, until the board exists
+// A second HPC-104 at unit 2, stacked behind the first: memory only, see
+// js/emu/hpc104.js. It is fitted only together with the first one.
+let expansion2 = null;
+let hpc104bFitted = false;
+let hpc104bRam = null;
 
 // Which insertion each slot currently holds. The host bumps the number on every
 // insert and every eject, and stamps it on the insert message; every card we
@@ -203,6 +208,8 @@ function bootMachine(roms, opts) {
   // (PDET, the peripheral ID byte, the card type detection) actually sees them.
   hpc104Fitted = !!opts.hpc104;
   hpc104Ram = opts.hpc104Ram || null;
+  hpc104bFitted = !!opts.hpc104b;
+  hpc104bRam = opts.hpc104bRam || null;
   attachPeripheral(opts.peripheral || 'none');
 
   // A card restored at boot counts as insertion zero, which is where the host
@@ -237,6 +244,17 @@ function attachPeripheral(which) {
     device = serial;
   }
 
+  // The second board's RAM is carried the same way as the first's, and kept
+  // while the board is out, so switching it off and on again finds it as left.
+  if (expansion2) hpc104bRam = expansion2.ram;
+  if (hpc104Fitted && hpc104bFitted) {
+    expansion2 = new HPC104({ unit: 2, slot: false, ram: hpc104bRam });
+    expansion2.attachNext(device);
+    device = expansion2;
+  } else {
+    expansion2 = null;
+  }
+
   if (hpc104Fitted) {
     const carriedCard = expansion ? expansion.cardB : null;
     const carriedRam = expansion ? expansion.ram : hpc104Ram;
@@ -245,6 +263,7 @@ function attachPeripheral(which) {
     expansion.attachNext(device);
     machine.attachExpansion(expansion);
   } else {
+    if (expansion) hpc104Ram = expansion.ram;
     expansion = null;
     machine.attachExpansion(device);
   }
@@ -399,6 +418,10 @@ function tick() {
         post('hpc104ram', { data: expansion.ram });
       }
     }
+    if (expansion2 && expansion2.ramDirty) {
+      expansion2.ramDirty = false;
+      post('hpc104ram2', { data: expansion2.ram });
+    }
   }
 
   if (brkHit) enterPause(brkHit);
@@ -444,6 +467,7 @@ function buildSnapshot() {
     saved: Date.now(),
     peripheral,
     hpc104: hpc104Fitted,
+    hpc104b: hpc104Fitted && hpc104bFitted,
     machine: machine.snapshot(),
   };
 }
@@ -453,6 +477,7 @@ function applySnapshot(s, gens = {}) {
   stop();
 
   hpc104Fitted = !!s.hpc104;
+  hpc104bFitted = !!s.hpc104b;
   brkResumeAt = -1;               // a restored machine stands somewhere else
   attachPeripheral(s.peripheral || 'none');
 
@@ -475,6 +500,7 @@ function applySnapshot(s, gens = {}) {
   post('stateRestored', {
     peripheral,
     hpc104: hpc104Fitted,
+    hpc104b: hpc104bFitted,
     cardA: card(machine.cardA),
     cardB: card(expansion && expansion.cardB),
     genA: gens.a | 0,
@@ -623,6 +649,8 @@ self.onmessage = (e) => {
         peripheral: msg.peripheral || 'none',
         hpc104: !!msg.hpc104,
         hpc104Ram: msg.hpc104Ram ? new Uint8Array(msg.hpc104Ram) : null,
+        hpc104b: !!msg.hpc104b,
+        hpc104bRam: msg.hpc104bRam ? new Uint8Array(msg.hpc104bRam) : null,
         cardB: msg.cardB ? new Uint8Array(msg.cardB) : null,
         cardBWritable: msg.cardBWritable,
       });
@@ -670,6 +698,7 @@ self.onmessage = (e) => {
       // With an HPC-104 fitted, drive C: can live in its 256 KB rather than in
       // the on-board RAM, so the host needs both halves to find it.
       if (expansion && expansion.ram) post('hpc104ram', { data: expansion.ram });
+      if (expansion2) post('hpc104ram2', { data: expansion2.ram });
       break;
 
     case 'insertCard':
@@ -697,8 +726,16 @@ self.onmessage = (e) => {
         // Hand the card and the board RAM back before the board disappears.
         if (expansion.cardB) post('cardB', { data: expansion.cardB.data, gen: cardGenB });
         post('hpc104ram', { data: expansion.ram });
+        if (expansion2) post('hpc104ram2', { data: expansion2.ram });
       }
       hpc104Fitted = !!msg.enabled;
+      attachPeripheral(peripheral);
+      break;
+
+    case 'setHpc104b':
+      if (!machine) break;
+      if (!msg.enabled && expansion2) post('hpc104ram2', { data: expansion2.ram });
+      hpc104bFitted = !!msg.enabled;
       attachPeripheral(peripheral);
       break;
 
@@ -748,6 +785,7 @@ self.onmessage = (e) => {
           if (expansion.cardB) post('cardB', { data: expansion.cardB.data, gen: cardGenB });
           post('hpc104ram', { data: expansion.ram });
         }
+        if (expansion2) post('hpc104ram2', { data: expansion2.ram });
       }
       break;
 

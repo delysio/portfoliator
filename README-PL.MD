@@ -86,8 +86,8 @@ serwer — całość zostaje na komputerze użytkownika i znika razem z danymi w
 |---|---|---|
 | NVRAM — dysk `C:` z plikami i ustawieniami DOS-u | co 5 s oraz przy ukryciu karty przeglądarki | karta |
 | Obrazy kart w slotach `A:` i `B:` | przy każdej zmianie, także tej z poziomu DOS-u | karta |
-| 256 KB pamięci rozszerzenia HPC-104 | jak wyżej | karta |
-| Podłączony sprzęt (HPC-104, port równoległy, szeregowy) | przy zmianie ustawienia | karta |
+| 256 KB pamięci rozszerzenia HPC-104 (i drugiego modułu, jeśli jest) | jak wyżej | karta |
+| Podłączony sprzęt (HPC-104, drugi HPC-104, port równoległy, szeregowy) | przy zmianie ustawienia | karta |
 | Pliki ROM | raz, przy pierwszym wskazaniu | wspólne |
 | Zrzuty stanu maszyny — trzy gniazda | tylko na żądanie | karta |
 
@@ -222,6 +222,8 @@ tools/pdftext.mjs       wyciąganie tekstu ze skanów PDF z warstwą OCR
 tools/ws-tcp-proxy.mjs  mostek WebSocket→TCP dla wirtualnego modemu
 tools/build-auxwait.mjs generator AUXWAIT.COM (listing źródłowy w komentarzach)
 tools/auxwait.com       program DOS-owy podnoszący limit ciszy na AUX
+tools/build-memtest.mjs generator MEMTEST.COM z małym asemblerem (listing jest źródłem)
+tools/memtest.com       program DOS-owy sprawdzający pamięć modułów HPC-104
 ```
 
 Rdzeń siedzi w Web Workerze i komunikuje się z wątkiem głównym przez `postMessage`.
@@ -524,7 +526,7 @@ instrukcji, zawartość ekranu, licznik cykli, kolejkę klawiatury, stan zegara 
 
 Zrzut niesie też **konfigurację sprzętu**, i to nie jest ozdoba: stan zapisany z wpiętym
 rozszerzeniem pamięci musi wrócić z tym rozszerzeniem, inaczej dysk `B:` znika razem
-z danymi. Wczytanie przebudowuje więc łańcuch płyt, zanim odtworzy stan, i odsyła stronie,
+z danymi. Wczytanie przebudowuje więc łańcuch modułów, zanim odtworzy stan, i odsyła stronie,
 co ostatecznie ma wpięte — żeby przełączniki w interfejsie nie pokazywały konfiguracji,
 której maszyna już nie ma.
 
@@ -1210,7 +1212,7 @@ samego ROM-u, nie emulatora.
 — w praktyce w trakcie odczytu sektora — zgłasza `INT 15h`. Obsługa w ROM-ie pod
 `E000:1CCC` przerywa odczyt, a DOS zgłasza `Data error reading drive A:`. Przy znaku
 zachęty okno pokazuje ROM aplikacji i karta po prostu znika. Slot `B:` na HPC-104 tego
-przerwania nie zgłasza: nie wiadomo, jak ta płyta sygnalizuje wyjęcie karty.
+przerwania nie zgłasza: nie wiadomo, jak ten moduł sygnalizuje wyjęcie karty.
 
 Przełącznik **System → Zegar Portfolio** zatrzymuje cały łańcuch, dla tych, którzy tego
 chcą — stają razem z nim godzina Portfolio, alarmy i samoczynne wyłączanie.
@@ -1469,7 +1471,11 @@ Panel karty ma wbudowany menedżer plików FAT12, więc nie trzeba niczego forma
 z poziomu DOS-u:
 
 1. **Utwórz i sformatuj** kartę (32, 64 albo 128 KB).
-2. **Dodaj pliki…** — wybierz pliki z dysku; trafiają do katalogu głównego karty.
+2. **Dodaj pliki…** — wybierz pliki z dysku; trafiają do katalogu, który pokazuje
+   lista — na początek do głównego. **Nowy katalog…** zakłada w nim podkatalog;
+   kliknięcie nazwy katalogu wchodzi do niego, a `..` albo krok ścieżki nad listą
+   wraca wyżej. **Usuń** przy katalogu kasuje go z całą zawartością, po pytaniu,
+   w którym pada, ile to plików i katalogów.
 3. **Reset** — DOS trzyma FAT w pamięci podręcznej, więc po zmianie zawartości
    karty z poziomu hosta trzeba go przeładować.
 4. W emulatorze: `A:` żeby przejść na kartę, albo `COPY A:\*.* C:\` żeby przegrać
@@ -1479,7 +1485,12 @@ Pliki z karty można też pobrać z powrotem na host (przycisk „pobierz" przy 
 pozycji) oraz zapisać cały obraz przyciskiem „Pobierz obraz".
 
 Nazwy są konwertowane na 8.3 wielkimi literami; niedozwolone znaki zamieniane na `_`.
-Katalog główny mieści 32 / 64 / 128 pozycji zależnie od rozmiaru karty.
+Katalog główny mieści 32 / 64 / 128 pozycji zależnie od rozmiaru karty; podkatalog
+takiego limitu nie ma — rośnie o klaster, kiedy się zapełni, tak jak rośnie w DOS-ie.
+Katalog założony tutaj ma ten sam układ co założony DIP-DOS-owym `MD` (`.` i `..`,
+reszta klastra wyzerowana), i odwrotnie: `tools/tests/card-dirs.mjs` daje DIP-DOS-owi
+nasze katalogi do `DIR`, `TYPE`, `CHKDSK` i `RD`, a sam czyta to, co zapisały jego
+`MD` i `COPY`.
 
 `formatCard()` w [`js/ui/fat12.js`](js/ui/fat12.js) odtwarza format **bajt w bajt**
 identyczny z tym, co zapisuje `FORMAT A:` z ROM-u — sprawdzone dla wszystkich trzech
@@ -1589,7 +1600,7 @@ przesuniętej fazie.
 
 ## Interfejs szeregowy (HPC-102)
 
-82C50A na porcie rozszerzeń. Ponieważ obie płytki odpowiadają na to samo zapytanie
+82C50A na porcie rozszerzeń. Ponieważ oba moduły odpowiadają na to samo zapytanie
 o identyfikator, w emulatorze — jak i na biurku — można mieć podłączoną tylko jedną
 naraz.
 
@@ -1889,32 +1900,76 @@ DTMF, ~102 ms ton i ~102 ms przerwa, dekodujące się z powrotem na `5551234`.
 
 ## Rozszerzenie pamięci (HPC-104)
 
-Płyta robi trzy rzeczy naraz: dokłada **drugi slot na kartę** (napęd `B:`),
+Moduł robi trzy rzeczy naraz: dokłada **drugi slot na kartę** (napęd `B:`),
 **256 KB własnego RAM-u** mapowanego wprost w przestrzeń adresową i ma
-**przelotkę**, więc drukarka albo port szeregowy działają podłączone za nią.
+**przelotkę**, więc drukarka albo port szeregowy działają podłączone za nim.
 Dlatego w emulatorze HPC-104 nie zajmuje portu rozszerzeń na wyłączność, tylko
-staje na jego początku, a wybrane peryferium wpina się za nią.
+staje na jego początku, a wybrane peryferium wpina się za nim.
 
 | Zakres | Rola |
 |---|---|
-| `1F000h`–`5EFFFh` | RAM płyty, unit 1 (pozycja przełącznika) |
-| `5F000h`–`9EFFFh` | RAM płyty, unit 2 |
+| `1F000h`–`5EFFFh` | RAM modułu, unit 1 (pozycja przełącznika) |
+| `5F000h`–`9EFFFh` | RAM modułu, unit 2 |
 | `807Ch` | zapis, bit 0: NCC1 — bramka slotu karty |
 
 Zmierzone na oryginalnym ROM-ie:
 
-- `CHKDSK` pokazuje **126 976 B** bez płyty i **389 120 B** z nią, czyli dokładnie
+- `CHKDSK` pokazuje **126 976 B** bez modułu i **389 120 B** z nim, czyli dokładnie
   +256 KB — DOS liczy całą dołożoną pamięć. Karta w slocie B nie ma z tym nic
   wspólnego: z pustym slotem wynik jest identyczny;
 - razem z pamięcią rośnie **RAM-dysk `C:`**, bo system wydziela go z tej samej
   puli: pojemność 31 232 B → **94 208 B**, wolne 31 104 B → 93 696 B;
 - **unit 2 nie powiększa pamięci** (dalej 126 976 B): zostawia dziurę między
   `1F000h` a `5F000h`, a BIOS przestaje liczyć na pierwszej dziurze. Ta pozycja
-  przełącznika ma sens dopiero jako druga płyta obok pierwszej;
+  przełącznika ma sens dopiero jako drugi moduł obok pierwszego;
+- **dwa moduły**, unit 1 i za nim unit 2, dają BIOS-owi **636 KB**: `CHKDSK`
+  pokazuje **651 264 B**, a dysk `C:` rośnie do 158 720 B — i przenosi się do
+  pamięci drugiego modułu, dlatego czytnik `PERMDATA.DAT` łączy pamięć obu;
 - `DIR B:` listuje pliki, `COPY A:*.* B:` przechodzi w obie strony, a drukarka
   wpięta za przelotką dalej łapie bajty;
-- bez płyty `DIR B:` daje `Insert disk for drive B:`, czyli DOS-owy fantom
+- bez modułu `DIR B:` daje `Insert disk for drive B:`, czyli DOS-owy fantom
   drugiego napędu na maszynie jednonapędowej — nie prawdziwy slot.
+
+Drugi moduł włącza przełącznik **Drugi HPC-104 (tylko pamięć)** w panelu
+pierwszego. Emulowana jest sama jego pamięć: jego slot kart odpowiadałby na ten sam
+zatrzask `807Ch` i to samo okno `C0000h` co slot pierwszego, a jak dwa sloty dzielą
+je na prawdziwej szynie, tego nie wiadomo — więc napęd `B:` zostaje na pierwszym
+module, a drugi przepuszcza stronę kart dalej. Tak jak pamięć pierwszego, liczy się
+ją przy **Zimnym starcie**.
+
+### Test pamięci: `tools/memtest.com`
+
+`MEMTEST.COM` (1107 bajtów, budowany przez `tools/build-memtest.mjs`) sprawdza
+pamięć modułów procesorem samego Portfolio, od `1F000h` do miejsca, w którym
+BIOS kończy liczenie (`INT 12h`). Wystarczy skopiować go na kartę i uruchomić
+`A:MEMTEST`; działa także na prawdziwym sprzęcie. Niczego nie niszczy: w tej
+pamięci leży dysk `C:`, więc każdy bajt odkłada, zanim go ruszy, i oddaje po
+teście, a przerwania maskowalne są w tym czasie wyłączone. Komunikaty pisze po
+polsku bez ogonków, bo Portfolio nie ma polskich liter.
+
+1. **Adresy** — każdy kilobajtowy blok dostaje w pierwszych czterech bajtach
+   swój numer (i jego negację), a numery są czytane dopiero, gdy wszystkie są
+   zapisane. Tu wychodzi blok odpowiadający za inny: moduł dekodujący za mało
+   linii adresowych albo dwa moduły z przełącznikiem w tej samej pozycji.
+2. **Komórki**, blok po bloku: March C- z `00h`/`FFh`, wypełnienia `55h`
+   i `AAh`, potem adres w adresie (bajt `i` trzyma `lo(i) + hi(i) +` numer
+   bloku, a następnie negację), co łapie źle dekodowaną dowolną z linii
+   `A0`–`A9`.
+
+Wypisuje zakres, po wierszu na fazę, liczbę błędów i pierwszy błędny adres
+razem z tym, co zapisał i co odczytał. Kod wyjścia to 0 bez błędów i 1
+z błędami. Z dwoma modułami: `Zakres: 1F000-9EFFF, 512 KB`, `Wynik: OK` po
+około 74 sekundach czasu Portfolio (z jednym modułem 37).
+
+Zestaw testów `memtest` uruchamia go w DIP-DOS przy każdym układzie modułów,
+sprawdza, że pamięć modułów jest po nim co do bajta taka sama, i po rozruchu
+wstrzykuje trzy usterki: przyklejony bit pod `7A123h`, drugi moduł bez linii
+`A17` i pierwszy bez linii `A5`. Każdą znajduje pod właściwym adresem. Ten sam
+zestaw zapisuje też każdy bajt od `1F000h` do `9EFFFh` szyną, której używa
+procesor, i sprawdza, że trafia do właściwej komórki właściwego modułu.
+Usterka obecna już przy zimnym starcie do MEMTEST-u nie dochodzi: test pamięci
+samego BIOS-u wypełnia ją wzorcem `55AAh` i na emulowanej maszynie staje
+z pustym ekranem.
 
 Jedno rozejście z MAME, świadome: `hpc104.cpp` zostawia `nmd1()` na domyślnej
 wartości interfejsu (1), a przy 1 ROM **w ogóle nie montuje `B:`**. Pomiar na
@@ -1929,6 +1984,8 @@ Dlatego to urządzenie NMD1 wystawia.
 - **Portfolio 2** (`pofo2`, F82C425, 640×200).
 - **Wyjęcie karty ze slotu `B:`** nie zgłasza `INT 15h`: nie wiadomo, jak HPC-104 to
   sygnalizuje (zob. [Przerwania](#przerwania)).
+- **Slot kart drugiego HPC-104** — emulowana jest tylko jego pamięć (zob.
+  [Rozszerzenie pamięci](#rozszerzenie-pamięci-hpc-104)).
 
 ## Autor
 

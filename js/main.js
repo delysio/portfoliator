@@ -15,7 +15,7 @@ import {
 import { t, getLanguage, setLanguage, initLanguage, onLanguageChange } from './ui/i18n.js';
 import { SerialHub } from './ui/serial.js';
 import { encode as encodeState, decode as decodeState, nazwaPliku } from './ui/statefile.js';
-import { confirmModal, noticeModal } from './ui/confirm.js';
+import { confirmModal, noticeModal, promptModal } from './ui/confirm.js';
 import { isoDate, isoDateTime, fileStamp, formatNumber } from './ui/format.js';
 import { padCardImage, romSignature } from './ui/cardimage.js';
 import { ScreenRecorder, FRAMES, recordingLayout, recordingSupported, formatElapsed } from './ui/recorder.js';
@@ -114,11 +114,14 @@ const els = {
   cardSize: document.getElementById('card-size'),
   cardWarn: document.getElementById('card-warn'),
   cardWritable: document.getElementById('opt-card-rw'),
+  cardMkdir: document.getElementById('card-mkdir'),
+  cardPath: document.getElementById('card-path'),
 
   hpc104: document.getElementById('opt-hpc104'),
   stateMsg: document.getElementById('state-msg'),
   stateFile: document.getElementById('state-file'),
   hpc104Panel: document.getElementById('hpc104-panel'),
+  hpc104b: document.getElementById('opt-hpc104b'),
   cardBInfo: document.getElementById('cardb-info'),
   cardBFiles: document.getElementById('cardb-files'),
   cardBFile: document.getElementById('cardb-file'),
@@ -126,6 +129,8 @@ const els = {
   cardBSize: document.getElementById('cardb-size'),
   cardBWarn: document.getElementById('cardb-warn'),
   cardBWritable: document.getElementById('opt-cardb-rw'),
+  cardBMkdir: document.getElementById('cardb-mkdir'),
+  cardBPath: document.getElementById('cardb-path'),
   parallel: document.getElementById('opt-parallel'),
   parallelPanel: document.getElementById('parallel-panel'),
   linkFile: document.getElementById('link-file'),
@@ -867,6 +872,7 @@ function saveCard(key, data) {
 function saveSettings() {
   storage.put('settings', {
     hpc104: els.hpc104.checked,
+    hpc104b: els.hpc104b.checked,
     parallel: els.parallel.checked,
     serial: els.serial.checked,
     inertia: Number(els.inertia.value),
@@ -1107,6 +1113,7 @@ const SLOTS = {
     ejectMsg: 'ejectCard',
     image: null,
     gen: 0,
+    cwd: [],
     el: (name) => els[`card${name}`],
   },
   B: {
@@ -1116,6 +1123,7 @@ const SLOTS = {
     ejectMsg: 'ejectCardB',
     image: null,
     gen: 0,
+    cwd: [],
     el: (name) => els[`cardB${name}`],
   },
 };
@@ -1156,14 +1164,49 @@ function padStoredCard(key, image) {
   return padded;
 }
 
+/** The directory the slot's list shows, as fat12.js takes it: "" is the root. */
+const cwdPath = (slot) => slot.cwd.join('\\');
+
+/** Shows another directory of the card. */
+function enterDir(slot, parts) {
+  slot.cwd = parts;
+  refreshCardUI(slot);
+}
+
+/**
+ * The path above the list, each step of it a way back up: A:\ GRY \ PLANSZE.
+ * Shown only for a card that has a file system to walk.
+ */
+function renderCardPath(slot) {
+  const where = slot.el('Path');
+  if (!where) return;
+  where.textContent = '';
+  where.hidden = false;
+  where.append(t('Katalog:'), ' ');
+  const steps = [`${slot.drive}\\`, ...slot.cwd];
+  steps.forEach((label, i) => {
+    if (i > 1) where.append('\\');
+    if (i === steps.length - 1) { where.append(label); return; }
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'linklike';
+    b.textContent = label;
+    b.addEventListener('click', () => enterDir(slot, slot.cwd.slice(0, i)));
+    where.append(b);
+  });
+}
+
 function refreshCardUI(slot) {
   const table = slot.el('Files');
   const info = slot.el('Info');
   if (!table || !info) return;
 
   table.textContent = '';
+  const where = slot.el('Path');
+  if (where) { where.textContent = ''; where.hidden = true; }
 
   if (!slot.image) {
+    slot.cwd = [];
     info.textContent = t('Brak karty.');
     return;
   }
@@ -1172,13 +1215,18 @@ function refreshCardUI(slot) {
 
   let entries;
   try {
-    entries = fat.listFiles(slot.image);
+    // The directory shown may be gone - deleted from the Portfolio, or the card
+    // replaced by one with a different tree - and then the list starts over
+    // from the root rather than showing nothing.
+    if (slot.cwd.length && !fat.dirExists(slot.image, cwdPath(slot))) slot.cwd = [];
+    entries = fat.listFiles(slot.image, cwdPath(slot)).filter((e) => !e.isVolume);
     info.textContent = t('Karta {0} KB — {1} plik(ów), wolne {2} z {3} B',
-      kb, entries.length,
+      kb, entries.filter((e) => !e.isDirectory).length,
       formatBytes(fat.freeSpace(slot.image)), formatBytes(fat.totalSpace(slot.image)));
   } catch (err) {
     // No file system is no fault when the card is a ROM extension: the BIOS
     // runs it from its first bytes, and that is all it is for.
+    slot.cwd = [];
     const signature = romSignature(slot.image);
     info.textContent = signature
       ? t('Karta {0} KB — rozszerzenie ROM ({1}), bez systemu plików', kb, signature)
@@ -1186,7 +1234,8 @@ function refreshCardUI(slot) {
     return;
   }
 
-  if (entries.length === 0) return;
+  renderCardPath(slot);
+  if (entries.length === 0 && slot.cwd.length === 0) return;
 
   const head = document.createElement('tr');
   for (const label of [t('Plik'), t('Rozmiar'), t('Data'), '']) {
@@ -1196,13 +1245,36 @@ function refreshCardUI(slot) {
   }
   table.append(head);
 
-  for (const entry of entries) {
-    if (entry.isVolume) continue;
+  // Every handler below works on the directory as it was when the list was
+  // drawn, not on whatever the slot shows by the time a question is answered.
+  const dir = cwdPath(slot);
+  const here = slot.cwd.slice();
+  const dirLink = (label, to) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'linklike';
+    b.textContent = label;
+    b.addEventListener('click', () => enterDir(slot, to));
+    return b;
+  };
 
+  if (here.length) {
+    const tr = document.createElement('tr');
+    const name = document.createElement('td');
+    name.append(dirLink('..', here.slice(0, -1)));
+    const size = document.createElement('td');
+    size.className = 'num';
+    size.textContent = '<DIR>';
+    tr.append(name, size, document.createElement('td'), document.createElement('td'));
+    table.append(tr);
+  }
+
+  for (const entry of entries) {
     const tr = document.createElement('tr');
 
     const name = document.createElement('td');
-    name.textContent = entry.name;
+    if (entry.isDirectory) name.append(dirLink(entry.name, here.concat(entry.name)));
+    else name.textContent = entry.name;
 
     const size = document.createElement('td');
     size.className = 'num';
@@ -1215,34 +1287,80 @@ function refreshCardUI(slot) {
     const actions = document.createElement('td');
     actions.className = 'act';
 
+    const shown = [slot.drive, ...here, entry.name].join('\\');
+    const del = document.createElement('button');
+    del.textContent = t('usuń');
+
     if (!entry.isDirectory) {
       const get = document.createElement('button');
       get.textContent = t('pobierz');
       get.addEventListener('click', () => {
-        const data = fat.readFile(slot.image, entry.name);
+        const data = fat.readFile(slot.image, entry.name, dir);
         if (data) downloadBlob(data, entry.name, 'application/octet-stream');
       });
 
-      const del = document.createElement('button');
-      del.textContent = t('usuń');
       del.addEventListener('click', async () => {
         if (!await confirmModal({
-          title: t('Usunąć {0} z karty {1}?', entry.name, slot.drive),
+          title: t('Usunąć {0} z karty {1}?', here.length ? shown : entry.name, slot.drive),
           message: t('Tego nie da się cofnąć.'),
           ok: t('Usuń'),
         })) return;
         // The card may have been swapped or written to while the question was up.
         if (!slot.image) return;
-        fat.deleteFile(slot.image, entry.name);
+        fat.deleteFile(slot.image, entry.name, dir);
         setCard(slot, slot.image, { warn: true });
       });
 
       actions.append(get, del);
+    } else {
+      del.addEventListener('click', async () => {
+        const inside = fat.countTree(slot.image, entry.name, dir);
+        if (!await confirmModal({
+          title: t('Usunąć katalog {0} z karty {1}?', shown, slot.drive),
+          message: inside.files || inside.dirs
+            ? t('Razem z całą zawartością: {0} plik(ów) i {1} katalog(ów). Tego nie da się cofnąć.',
+                inside.files, inside.dirs)
+            : t('Katalog jest pusty. Tego nie da się cofnąć.'),
+          ok: t('Usuń'),
+        })) return;
+        if (!slot.image) return;
+        fat.deleteDir(slot.image, entry.name, dir);
+        setCard(slot, slot.image, { warn: true });
+      });
+      actions.append(del);
     }
 
     tr.append(name, size, when, actions);
     table.append(tr);
   }
+}
+
+/** Asks for a name and makes a directory in the one the list shows. */
+async function makeDirOnCard(slot) {
+  if (!slot.image) {
+    await noticeModal({
+      title: t('Brak karty'),
+      message: t('Najpierw utwórz albo wgraj kartę w slocie {0}.', slot.drive),
+    });
+    return;
+  }
+  const dir = cwdPath(slot);
+  const where = [slot.drive, ...slot.cwd].join('\\') + (slot.cwd.length ? '' : '\\');
+  const name = await promptModal({
+    title: t('Nowy katalog'),
+    message: t('Katalog powstanie w {0}. Nazwa jak w DOS-ie: do 8 znaków, ' +
+               'opcjonalnie kropka i 3 znaki rozszerzenia.', where),
+    ok: t('Utwórz'),
+    maxLength: 12,
+  });
+  if (name === null || !slot.image) return;
+  try {
+    fat.makeDir(slot.image, name, dir);
+  } catch (err) {
+    await noticeModal({ title: t('Nie utworzono katalogu'), message: err.message });
+    return;
+  }
+  setCard(slot, slot.image, { warn: true });
 }
 
 async function addFilesToCard(slot, files) {
@@ -1258,7 +1376,7 @@ async function addFilesToCard(slot, files) {
   for (const file of files) {
     try {
       const data = new Uint8Array(await file.arrayBuffer());
-      added.push(fat.addFile(slot.image, file.name, data, new Date(file.lastModified)));
+      added.push(fat.addFile(slot.image, file.name, data, new Date(file.lastModified), cwdPath(slot)));
     } catch (err) {
       // Shown once what did go in is on the card, so the list behind the notice
       // is already the true one.
@@ -1856,6 +1974,7 @@ async function onSnapshotData(msg) {
  */
 function onStateRestored(msg) {
   els.hpc104.checked = !!msg.hpc104;
+  els.hpc104b.checked = !!msg.hpc104b;
   els.hpc104Panel.hidden = !msg.hpc104;
   els.parallel.checked = msg.peripheral === 'parallel';
   els.serial.checked = msg.peripheral === 'serial';
@@ -1987,6 +2106,11 @@ function onWorkerMessage(e) {
       saveCard('hpc104ram', msg.data);
       // Drive C: may well be in here rather than in the on-board RAM.
       lastHpc104Ram = msg.data;
+      break;
+
+    case 'hpc104ram2':
+      saveCard('hpc104ram2', msg.data);
+      lastHpc104Ram2 = msg.data;
       break;
 
     case 'print': {
@@ -2357,6 +2481,7 @@ function wireReset(id, { cold = false, question = null } = {}) {
 // fresher one. Drive C: lives inside it, and PERMDATA.DAT lives on drive C:.
 let lastNvram = null;
 let lastHpc104Ram = null;
+let lastHpc104Ram2 = null;
 let permdataPending = false;
 
 // The order the sections are shown in, as DIP's own table has them. Kept apart
@@ -2455,7 +2580,9 @@ function showPermdata() {
     return;
   }
 
-  const result = readPermdata(lastNvram, els.hpc104.checked ? lastHpc104Ram : null);
+  const first = els.hpc104.checked;
+  const result = readPermdata(lastNvram, first ? lastHpc104Ram : null,
+                              first && els.hpc104b.checked ? lastHpc104Ram2 : null);
   if (!result.ok) {
     permdata = null;
     renderPermdataTab();
@@ -2650,6 +2777,7 @@ function wireControls() {
       // A raw ROM shorter than a card goes in the way it would be burnt: at the
       // start of the chip, with the rest of the chip erased.
       const { image, padded } = padCardImage(new Uint8Array(await file.arrayBuffer()));
+      slot.cwd = [];
       setCard(slot, image, { warn: true });
       e.target.value = '';
       if (padded) {
@@ -2666,6 +2794,8 @@ function wireControls() {
       e.target.value = '';
     });
 
+    slot.el('Mkdir').addEventListener('click', () => makeDirOnCard(slot));
+
     document.getElementById(ids.create).addEventListener('click', async () => {
       const size = Number(slot.el('Size').value);
       if (slot.image && !await confirmModal({
@@ -2673,6 +2803,7 @@ function wireControls() {
         message: t('Pliki z obecnej karty przepadną, chyba że najpierw ją pobierzesz.'),
         ok: t('Zastąp'),
       })) return;
+      slot.cwd = [];
       setCard(slot, fat.formatCard(size), { warn: true });
     });
 
@@ -2714,6 +2845,13 @@ function wireControls() {
       });
     }
     // Remembered, so reloading the page does not silently drop drive B:.
+    saveSettings();
+  });
+
+  // The second board lives in the first one's panel, so it is only ever seen,
+  // and only ever counts, while the first is fitted.
+  els.hpc104b.addEventListener('change', () => {
+    worker.postMessage({ type: 'setHpc104b', enabled: els.hpc104b.checked });
     saveSettings();
   });
 
@@ -2932,12 +3070,14 @@ async function boot() {
   const card = padStoredCard('cardA', await storage.get('cardA').catch(() => null));
   const cardB = padStoredCard('cardB', await storage.get('cardB').catch(() => null));
   const hpc104Ram = await storage.get('hpc104ram').catch(() => null);
+  const hpc104Ram2 = await storage.get('hpc104ram2').catch(() => null);
 
   // Restore the fitted hardware before init, so the worker builds the right
   // chain first time and the BIOS sees it on its one and only probe.
   const settings = await storage.get('settings').catch(() => null);
   if (settings) {
     els.hpc104.checked = !!settings.hpc104;
+    els.hpc104b.checked = !!settings.hpc104b;
     els.parallel.checked = !!settings.parallel;
     els.serial.checked = !!settings.serial;
     if (settings.inertia !== undefined) els.inertia.value = settings.inertia;
@@ -2983,6 +3123,8 @@ async function boot() {
     ramFill: els.ramRandom.checked ? 'random' : 'zero',
     lcdTiming: els.lcdTiming.value,
     hpc104Ram: hpc104Ram ? hpc104Ram.buffer : null,
+    hpc104b: els.hpc104b.checked,
+    hpc104bRam: hpc104Ram2 ? hpc104Ram2.buffer : null,
     cardB: cardB ? cardB.buffer : null,
     cardBWritable: true,
   }, [images.sysRom.buffer, images.lcdCharRom.buffer, images.cgRom.buffer]);

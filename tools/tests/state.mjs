@@ -54,7 +54,7 @@ const POMINIETE = {
     lcd: 'jw. — zrzut pod kluczem lcd',
     keyboard: 'jw. — zrzut pod kluczem keyboard',
     sound: 'jw. — zrzut pod kluczem sound',
-    expansion: 'jw. — zrzut pod kluczem expansion, o ile płyta jest wpięta',
+    expansion: 'jw. — zrzut pod kluczem expansion, o ile moduł jest wpięty',
   },
   CPU8088: {
     bus: 'interfejs magistrali, wiązany przy budowie',
@@ -84,7 +84,7 @@ const POMINIETE = {
     onClick: 'jw.',
   },
   I8255: {
-    onPortWrite: 'wywołanie zwrotne do płyty, która trzyma ten układ',
+    onPortWrite: 'wywołanie zwrotne do modułu, który trzyma ten układ',
   },
   INS8250: {
     cpuClock: 'stała montażowa, przekazywana konstruktorowi',
@@ -102,8 +102,9 @@ const POMINIETE = {
     onEint: 'wywołanie zwrotne do ASIC-a',
   },
   HPC104: {
-    next: 'płyta wpięta za tą — zrzut zagnieżdżony pod kluczem next',
+    next: 'moduł wpięty za tym — zrzut zagnieżdżony pod kluczem next',
     onEint: 'wywołanie zwrotne do ASIC-a',
+    hasSlot: 'stała montażowa (drugi moduł bez slotu) — worker buduje łańcuch od nowa z flag hpc104/hpc104b zapisu',
   },
 };
 
@@ -264,7 +265,7 @@ rownolegle('zrzut na promptcie — 200 000 instrukcji krok w krok',
         swieza.machine.keyboard.held.has(4) && !machine.keyboard.held.has(4));
 }
 
-// ---- 5. rozszerzenie: RAM płyty i karta w drugim gnieździe -------------------
+// ---- 5. rozszerzenie: RAM modułu i karta w drugim gnieździe -------------------
 
 {
   const a = boot();
@@ -284,14 +285,14 @@ rownolegle('zrzut na promptcie — 200 000 instrukcji krok w krok',
         && b.machine.expansion.cardB && b.machine.expansion.cardB.data[0] === 0x5A,
         `ram=${b.machine.expansion.ram[0x1234]}, karta=${b.machine.expansion.cardB ? 'jest' : 'brak'}`);
 
-  // Odtworzenie do maszyny bez płyty nie ma prawa niczego dobudować za plecami
+  // Odtworzenie do maszyny bez modułu nie ma prawa niczego dobudować za plecami
   // użytkownika — ma po prostu pominąć tę część stanu.
   const c = boot();
   let wybuchlo = null;
   try { c.machine.restore(stan); } catch (e) { wybuchlo = e.message; }
   check('odtworzenie do maszyny bez rozszerzenia nie wybucha i nic nie dobudowuje',
         wybuchlo === null && c.machine.expansion === null,
-        wybuchlo || (c.machine.expansion ? 'płyta pojawiła się sama' : ''));
+        wybuchlo || (c.machine.expansion ? 'moduł pojawił się sam' : ''));
 }
 
 process.exit(fails ? 1 : 0);

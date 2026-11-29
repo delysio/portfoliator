@@ -330,6 +330,7 @@
   <div class="row">
     <label class="filebtn"><span data-i18n>Wgraj obraz…</span><input type="file" id="card-file" accept=".img,.bin,.rom,.ccm,.epr"></label>
     <label class="filebtn"><span data-i18n>Dodaj pliki…</span><input type="file" id="card-add" multiple></label>
+    <button id="card-mkdir" data-i18n>Nowy katalog…</button>
     <button id="btn-save-card" data-i18n>Pobierz obraz</button>
     <button id="btn-eject" data-i18n>Wysuń</button>
   </div>
@@ -346,6 +347,7 @@
   </label>
 
   <p class="hint" id="card-info" data-i18n>Brak karty.</p>
+  <p class="hint card-path" id="card-path" hidden></p>
 
   <table class="keys files" id="card-files"></table>
 
@@ -381,6 +383,17 @@
   </label>
 
   <div id="hpc104-panel" hidden>
+    <label class="check">
+      <input type="checkbox" id="opt-hpc104b">
+      <span data-i18n-html>Drugi HPC-104 (tylko pamięć)
+        <em>Drugi moduł, z przełącznikiem w pozycji 2, dokłada kolejne
+        256&nbsp;KB tuż za pamięcią pierwszego — razem BIOS liczy 636&nbsp;KB
+        (<code>CHKDSK</code> pokaże 651&nbsp;264&nbsp;B). Tak jak przy pierwszym,
+        pamięć liczy dopiero <b>Zimny start</b>. Emulowana jest sama pamięć: napęd
+        <code>B:</code> zostaje na pierwszym module.</em>
+      </span>
+    </label>
+
     <div class="row">
       <button id="btn-hpc104-cold" class="danger" data-i18n>Zimny start (przelicz pamięć)</button>
       <button id="btn-hpc104-reset" data-i18n>Reset (podłącz napęd B:)</button>
@@ -400,6 +413,7 @@
     <div class="row">
       <label class="filebtn"><span data-i18n>Wgraj obraz…</span><input type="file" id="cardb-file" accept=".img,.bin,.rom,.ccm,.epr"></label>
       <label class="filebtn"><span data-i18n>Dodaj pliki…</span><input type="file" id="cardb-add" multiple></label>
+      <button id="cardb-mkdir" data-i18n>Nowy katalog…</button>
       <button id="btn-save-cardb" data-i18n>Pobierz obraz</button>
       <button id="btn-eject-b" data-i18n>Wysuń</button>
     </div>
@@ -412,6 +426,7 @@
     </label>
 
     <p class="hint" id="cardb-info" data-i18n>Brak karty.</p>
+    <p class="hint card-path" id="cardb-path" hidden></p>
     <table class="keys files" id="cardb-files"></table>
 
     <p class="hint warn" id="cardb-warn" hidden data-i18n-html>Zawartość karty zmieniona z poziomu
@@ -854,7 +869,9 @@
   <h3 data-i18n>Własne oprogramowanie na karcie</h3>
   <ol>
     <li data-i18n-html>Karta pamięci → wybierz rozmiar → <b>Utwórz i sformatuj</b>.</li>
-    <li data-i18n-html><b>Dodaj pliki…</b> — trafią do katalogu głównego karty.</li>
+    <li data-i18n-html><b>Dodaj pliki…</b> — trafią do katalogu, który pokazuje lista: na
+      początku do głównego. <b>Nowy katalog…</b> zakłada w nim podkatalog, a kliknięcie
+      nazwy katalogu do niego wchodzi.</li>
     <li data-i18n-html><b>Reset</b> — DOS trzyma FAT w pamięci podręcznej i bez tego zobaczy
       starą zawartość.</li>
     <li data-i18n-html>W emulatorze: <code>A:</code> żeby przejść na kartę, albo
@@ -877,9 +894,9 @@
       <td data-i18n>co 5 sekund oraz przy przełączeniu karty przeglądarki</td></tr>
     <tr><td data-i18n-html>Obrazy kart w slotach <code>A:</code> i <code>B:</code></td>
       <td data-i18n>przy każdej zmianie zawartości, także tej z poziomu DOS-u</td></tr>
-    <tr><td data-i18n>256&nbsp;KB pamięci rozszerzenia HPC-104</td>
+    <tr><td data-i18n>256&nbsp;KB pamięci rozszerzenia HPC-104 (i drugiego modułu, jeśli jest)</td>
       <td data-i18n>jak wyżej</td></tr>
-    <tr><td data-i18n>Podłączony sprzęt (HPC-104, port równoległy, port szeregowy)</td>
+    <tr><td data-i18n>Podłączony sprzęt (HPC-104, drugi HPC-104, port równoległy, port szeregowy)</td>
       <td data-i18n>przy zmianie ustawienia</td></tr>
     <tr><td data-i18n>Pliki ROM</td>
       <td data-i18n>raz, przy pierwszym wskazaniu</td></tr>
@@ -1118,8 +1135,8 @@
 
   <p class="hint" data-i18n-html>Przydaje się wszędzie tam, gdzie liczy się powrót do tego samego
     miejsca: przed czymś, co może się nie udać, w połowie długiego arkusza, albo żeby odłożyć
-    pracę na jutro. <em>Uwaga: stan zapisany z wpiętym rozszerzeniem pamięci albo z inną płytą
-    w porcie wraca razem z nią — wczytanie przestawia sprzęt tak, jak był w chwili zapisu.</em></p>
+    pracę na jutro. <em>Uwaga: stan zapisany z wpiętym rozszerzeniem pamięci albo z innym modułem
+    w porcie wraca razem z nim — wczytanie przestawia sprzęt tak, jak był w chwili zapisu.</em></p>
 
   <div class="row state-row">
     <span data-i18n>Gniazdo 1</span>
@@ -1386,6 +1403,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</pre>
 
 <!-- Questions and notices: js/ui/confirm.js fills it in. Last in the page, as it
      opens over the other dialogs. -->
+<dialog id="dlg-prompt" class="modal confirm">
+  <h2 id="prompt-title"></h2>
+  <p id="prompt-text"></p>
+  <input type="text" id="prompt-input" autocomplete="off" spellcheck="false">
+  <div class="row confirm-actions">
+    <button type="button" id="prompt-cancel" data-i18n>Anuluj</button>
+    <button type="button" id="prompt-ok" class="primary"></button>
+  </div>
+</dialog>
+
 <dialog id="dlg-confirm" class="modal confirm">
   <h2 id="confirm-title"></h2>
   <p id="confirm-text"></p>

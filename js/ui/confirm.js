@@ -69,3 +69,62 @@ export function confirmModal({ title, message, ok, danger = true }) {
 export async function noticeModal({ title, message, ok = 'OK' }) {
   await ask({ title, message, ok, okClass: 'primary', withCancel: false });
 }
+
+/**
+ * Asks for one line of text. Resolves to what was typed, trimmed, or to null
+ * when the dialog was cancelled or dismissed - so an empty answer and "no
+ * answer" stay apart, and the caller decides what an empty name means.
+ *
+ * The page provides a second dialog for this, laid out like the first:
+ *
+ *   <dialog id="dlg-prompt" class="modal confirm">
+ *     <h2 id="prompt-title"></h2>
+ *     <p id="prompt-text"></p>
+ *     <input type="text" id="prompt-input">
+ *     <div class="row confirm-actions">
+ *       <button type="button" id="prompt-cancel">…</button>
+ *       <button type="button" id="prompt-ok" class="primary"></button>
+ *     </div>
+ *   </dialog>
+ */
+export function promptModal({ title, message, ok, value = '', maxLength = 0 }) {
+  const dlg = document.getElementById('dlg-prompt');
+  const input = document.getElementById('prompt-input');
+  const okBtn = document.getElementById('prompt-ok');
+  const cancelBtn = document.getElementById('prompt-cancel');
+
+  document.getElementById('prompt-title').textContent = title || '';
+  document.getElementById('prompt-text').textContent = message || '';
+  okBtn.textContent = ok;
+  input.value = value;
+  if (maxLength > 0) input.maxLength = maxLength; else input.removeAttribute('maxlength');
+
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (answer) => {
+      if (done) return;
+      done = true;
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      input.removeEventListener('keydown', onKey);
+      dlg.removeEventListener('close', onClose);
+      if (dlg.open) dlg.close();
+      resolve(answer);
+    };
+    const onOk = () => finish(input.value.trim());
+    const onCancel = () => finish(null);
+    // Enter in the field is the same as the button; Escape is the dialog's own.
+    const onKey = (e) => { if (e.key === 'Enter') { e.preventDefault(); onOk(); } };
+    // As in ask(): a close left over from an earlier question finds the dialog
+    // open again and must not answer for this one.
+    const onClose = () => { if (!dlg.open) finish(null); };
+
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    input.addEventListener('keydown', onKey);
+    dlg.addEventListener('close', onClose);
+    dlg.showModal();
+    input.focus();
+    input.select();
+  });
+}

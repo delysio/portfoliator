@@ -42,14 +42,20 @@ const CALC_FORMAT = () => [t('ogólny'), t('stały'), t('naukowy'), t('inżynier
  * more, mapped straight above - and DIP-DOS, having counted it on a cold start,
  * puts the RAM disk up there. Looking only at the on-board array then finds no
  * drive C: at all, which is what this join exists to prevent.
+ *
+ * A second board at unit 2 carries on where the first one ends, so its RAM is
+ * joined on after the first. It only counts behind the first: alone, the BIOS
+ * never reaches it.
  */
-export function linearMemory(ram, expansionRam = null) {
+export function linearMemory(ram, expansionRam = null, expansionRam2 = null) {
   const onboard = ram.subarray(0, Math.min(ram.length, ONBOARD_END));
   if (!expansionRam || !expansionRam.length) return onboard;
+  const second = expansionRam2 && expansionRam2.length ? expansionRam2 : null;
 
-  const out = new Uint8Array(onboard.length + expansionRam.length);
+  const out = new Uint8Array(onboard.length + expansionRam.length + (second ? second.length : 0));
   out.set(onboard, 0);
   out.set(expansionRam, onboard.length);
+  if (second) out.set(second, onboard.length + expansionRam.length);
   return out;
 }
 
@@ -71,8 +77,8 @@ export function findRamDisk(ram) {
 }
 
 /** The RAM disk as an image fat12.js can read, or null if there is none. */
-export function ramDiskImage(ram, expansionRam = null) {
-  const memory = linearMemory(ram, expansionRam);
+export function ramDiskImage(ram, expansionRam = null, expansionRam2 = null) {
+  const memory = linearMemory(ram, expansionRam, expansionRam2);
   const base = findRamDisk(memory);
   if (base < 0) return null;
 
@@ -90,8 +96,8 @@ export function ramDiskImage(ram, expansionRam = null) {
  *
  * @returns {{ok: true, data: object}|{ok: false, why: string}}
  */
-export function readPermdata(ram, expansionRam = null) {
-  const image = ramDiskImage(ram, expansionRam);
+export function readPermdata(ram, expansionRam = null, expansionRam2 = null) {
+  const image = ramDiskImage(ram, expansionRam, expansionRam2);
   if (!image) return { ok: false, why: t('Nie znaleziono dysku C: w pamięci maszyny.') };
 
   // Forward slash on purpose: readPath takes either separator, and this one does

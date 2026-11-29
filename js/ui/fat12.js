@@ -224,24 +224,91 @@ function formatName(raw) {
 }
 
 // ---- directory ------------------------------------------------------------
+//
+// A directory is a run of 32-byte entries. The root's run has a fixed place and
+// a fixed length, set at FORMAT time; a subdirectory's is an ordinary cluster
+// chain that grows by a cluster whenever it fills, and starts with the two
+// entries "." (itself) and ".." (its parent, 0 for the root). Every operation
+// below takes the directory as a path - "", "SYSTEM", "GRY\\PLANSZE" - with
+// either kind of slash, and the empty path is the root, so callers that never
+// heard of subdirectories go on working on the root as before.
 
-export function listFiles(image) {
+function splitPath(path) {
+  return String(path || '').split(/[\\/]+/).filter(Boolean);
+}
+
+/** The cluster of the directory a path names: null for the root, -1 if missing. */
+function resolveDir(image, bpb, path) {
+  let cluster = null;
+  for (const part of splitPath(path)) {
+    const off = findIn(image, bpb, cluster, toShortName(part));
+    if (off < 0 || !(image[off + 11] & ATTR_DIRECTORY)) return -1;
+    cluster = image[off + 26] | (image[off + 27] << 8);
+    if (cluster < 2) cluster = null;           // ".." of a first-level directory
+  }
+  return cluster;
+}
+
+/** The directory a path names, or an error that says which. */
+function needDir(image, bpb, path) {
+  const cluster = resolveDir(image, bpb, path);
+  if (cluster === -1) throw new Error(t('Na karcie nie ma katalogu {0}.', splitPath(path).join('\\')));
+  return cluster;
+}
+
+/** Byte offsets of every entry slot in one directory, in order. */
+function dirSlots(image, bpb, cluster) {
+  const out = [];
+  if (cluster === null) {
+    for (let i = 0; i < bpb.rootEntries; i++) out.push(bpb.rootStart + i * 32);
+    return out;
+  }
+  const seen = new Set();
+  let c = cluster;
+  while (c >= 2 && c <= bpb.maxCluster && !seen.has(c)) {
+    seen.add(c);
+    const base = clusterOffset(bpb, c);
+    for (let off = base; off + 32 <= base + bpb.clusterSize; off += 32) out.push(off);
+    c = getFAT(image, bpb, c);
+  }
+  return out;
+}
+
+function rawName(image, off) {
+  let raw = '';
+  for (let j = 0; j < 11; j++) raw += String.fromCharCode(image[off + j]);
+  return raw;
+}
+
+const isDotEntry = (image, off) => image[off] === 0x2E;     // "." and ".."
+
+/** Offset of the live entry with this 8.3 name, or -1. */
+function findIn(image, bpb, cluster, shortName) {
+  for (const off of dirSlots(image, bpb, cluster)) {
+    if (image[off] === 0x00) return -1;
+    if (image[off] === 0xE5 || image[off + 11] === ATTR_LFN) continue;
+    if (rawName(image, off) === shortName) return off;
+  }
+  return -1;
+}
+
+export function listFiles(image, path = '') {
   const bpb = readBPB(image);
+  const cluster = resolveDir(image, bpb, path);
+  if (cluster === -1) return [];
   const dv = new DataView(image.buffer, image.byteOffset, image.byteLength);
   const out = [];
 
-  for (let i = 0; i < bpb.rootEntries; i++) {
-    const off = bpb.rootStart + i * 32;
+  const slots = dirSlots(image, bpb, cluster);
+  for (let i = 0; i < slots.length; i++) {
+    const off = slots[i];
     const first = image[off];
     if (first === 0x00) break;         // no further entries were ever used
     if (first === 0xE5) continue;      // deleted
-
     const attr = image[off + 11];
-    if (attr === ATTR_LFN) continue;
+    if (attr === ATTR_LFN || isDotEntry(image, off)) continue;
 
-    let raw = '';
-    for (let j = 0; j < 11; j++) raw += String.fromCharCode(image[off + j]);
-
+    const raw = rawName(image, off);
     out.push({
       index: i,
       raw,
@@ -258,24 +325,55 @@ export function listFiles(image) {
   return out;
 }
 
-function findEntry(image, bpb, shortName) {
-  for (let i = 0; i < bpb.rootEntries; i++) {
-    const off = bpb.rootStart + i * 32;
-    if (image[off] === 0x00) return -1;
-    if (image[off] === 0xE5) continue;
-    let raw = '';
-    for (let j = 0; j < 11; j++) raw += String.fromCharCode(image[off + j]);
-    if (raw === shortName) return i;
-  }
-  return -1;
+/** True when the path names a directory that exists on the card. */
+export function dirExists(image, path) {
+  return resolveDir(image, readBPB(image), path) !== -1;
 }
 
-function findFreeEntry(image, bpb) {
-  for (let i = 0; i < bpb.rootEntries; i++) {
-    const first = image[bpb.rootStart + i * 32];
-    if (first === 0x00 || first === 0xE5) return i;
+/**
+ * A free entry slot in a directory. The root has what FORMAT gave it and no
+ * more; a subdirectory takes another cluster, zeroed so that its first byte
+ * says "nothing past here", as DOS does when it extends one.
+ */
+function freeSlot(image, bpb, cluster) {
+  const slots = dirSlots(image, bpb, cluster);
+  for (const off of slots) if (image[off] === 0x00 || image[off] === 0xE5) return off;
+  if (cluster === null) {
+    throw new Error(t('Katalog główny jest pełny (limit {0} pozycji).', bpb.rootEntries));
   }
-  return -1;
+
+  const free = freeClusters(image, bpb);
+  if (!free.length) throw new Error(t('Na karcie nie ma miejsca na kolejne pozycje katalogu.'));
+  let last = cluster;
+  for (let c = getFAT(image, bpb, last); c >= 2 && c <= bpb.maxCluster; c = getFAT(image, bpb, c)) last = c;
+  const fresh = free[0];
+  setFAT(image, bpb, last, fresh);
+  setFAT(image, bpb, fresh, 0xFFF);
+  const base = clusterOffset(bpb, fresh);
+  image.fill(0, base, base + bpb.clusterSize);
+  return base;
+}
+
+/** Fills one 32-byte entry. */
+function writeEntry(image, off, raw, attr, cluster, size, when) {
+  const dv = new DataView(image.buffer, image.byteOffset, image.byteLength);
+  for (let j = 0; j < 11; j++) image[off + j] = raw.charCodeAt(j);
+  image[off + 11] = attr;
+  for (let j = 12; j < 22; j++) image[off + j] = 0;
+  dv.setUint16(off + 22, packTime(when), true);
+  dv.setUint16(off + 24, packDate(when), true);
+  dv.setUint16(off + 26, cluster, true);
+  dv.setUint32(off + 28, size, true);
+}
+
+function freeChain(image, bpb, cluster) {
+  const seen = new Set();
+  while (cluster >= 2 && cluster <= bpb.maxCluster && !seen.has(cluster)) {
+    seen.add(cluster);
+    const next = getFAT(image, bpb, cluster);
+    setFAT(image, bpb, cluster, 0);
+    cluster = next;
+  }
 }
 
 function packDate(d) {
@@ -295,67 +393,151 @@ export function unpackDate(date, time) {
 
 // ---- file operations ------------------------------------------------------
 
-export function deleteFile(image, filename) {
+export function deleteFile(image, filename, path = '') {
   const bpb = readBPB(image);
-  const shortName = toShortName(filename);
-  const idx = findEntry(image, bpb, shortName);
-  if (idx < 0) return false;
+  const cluster = resolveDir(image, bpb, path);
+  if (cluster === -1) return false;
+  const off = findIn(image, bpb, cluster, toShortName(filename));
+  // A directory is not a file: deleteDir() takes those, contents and all.
+  if (off < 0 || (image[off + 11] & (ATTR_DIRECTORY | ATTR_VOLUME))) return false;
 
-  const off = bpb.rootStart + idx * 32;
-  const dv = new DataView(image.buffer, image.byteOffset, image.byteLength);
-
-  // Release the cluster chain.
-  let cluster = dv.getUint16(off + 26, true);
-  while (cluster >= 2 && cluster <= bpb.maxCluster) {
-    const next = getFAT(image, bpb, cluster);
-    setFAT(image, bpb, cluster, 0);
-    if (next < 2 || next > bpb.maxCluster) break;
-    cluster = next;
-  }
-
+  freeChain(image, bpb, image[off + 26] | (image[off + 27] << 8));
   image[off] = 0xE5;
   return true;
 }
 
-export function addFile(image, filename, data, mtime) {
+export function addFile(image, filename, data, mtime, path = '') {
   const bpb = readBPB(image);
+  const dir = needDir(image, bpb, path);
   const shortName = toShortName(filename);
 
-  if (findEntry(image, bpb, shortName) >= 0) deleteFile(image, filename);
+  const existing = findIn(image, bpb, dir, shortName);
+  if (existing >= 0 && (image[existing + 11] & ATTR_DIRECTORY)) {
+    throw new Error(t('Istnieje już katalog o nazwie {0}.', formatName(shortName)));
+  }
 
+  // Counted before anything changes, with the file being replaced given back
+  // and a cluster held for a subdirectory that has to grow to take the entry -
+  // so a file that does not fit leaves the card exactly as it was.
   const needed = Math.ceil(data.length / bpb.clusterSize);
-  const free = freeClusters(image, bpb);
-  if (free.length < needed) {
+  const replaced = existing >= 0 ? chainLength(image, bpb, image[existing + 26] | (image[existing + 27] << 8)) : 0;
+  const growth = existing < 0 && !hasFreeSlot(image, bpb, dir) ? 1 : 0;
+  const available = freeClusters(image, bpb).length + replaced - growth;
+  if (available < needed) {
     throw new Error(
-      t('Za mało miejsca na "{0}": potrzeba {1} klastrów, wolnych {2}.', formatName(shortName), needed, free.length));
+      t('Za mało miejsca na "{0}": potrzeba {1} klastrów, wolnych {2}.', formatName(shortName), needed, Math.max(0, available)));
   }
 
-  const idx = findFreeEntry(image, bpb);
-  if (idx < 0) {
-    throw new Error(t('Katalog główny jest pełny (limit {0} pozycji).', bpb.rootEntries));
-  }
+  if (existing >= 0) deleteFile(image, filename, path);
+  // The entry first: a subdirectory that has to grow for it takes a cluster,
+  // and that cluster must not be one the data is about to be written into.
+  const off = freeSlot(image, bpb, dir);
+  const chain = freeClusters(image, bpb).slice(0, needed);
 
   // Write the data and chain the clusters.
-  const chain = free.slice(0, needed);
   for (let i = 0; i < chain.length; i++) {
     const start = i * bpb.clusterSize;
     image.set(data.subarray(start, start + bpb.clusterSize), clusterOffset(bpb, chain[i]));
     setFAT(image, bpb, chain[i], i === chain.length - 1 ? 0xFFF : chain[i + 1]);
   }
 
-  const off = bpb.rootStart + idx * 32;
-  const dv = new DataView(image.buffer, image.byteOffset, image.byteLength);
-  for (let j = 0; j < 11; j++) image[off + j] = shortName.charCodeAt(j);
-  image[off + 11] = 0x20;                     // archive
-  for (let j = 12; j < 22; j++) image[off + j] = 0;
+  const when = mtime instanceof Date ? mtime : new Date();
+  writeEntry(image, off, shortName, 0x20, needed ? chain[0] : 0, data.length, when);   // archive
+  return formatName(shortName);
+}
+
+function chainLength(image, bpb, cluster) {
+  const seen = new Set();
+  while (cluster >= 2 && cluster <= bpb.maxCluster && !seen.has(cluster)) {
+    seen.add(cluster);
+    cluster = getFAT(image, bpb, cluster);
+  }
+  return seen.size;
+}
+
+function hasFreeSlot(image, bpb, cluster) {
+  return dirSlots(image, bpb, cluster).some((off) => image[off] === 0x00 || image[off] === 0xE5);
+}
+
+/**
+ * Creates a subdirectory the way DIP-DOS's own MD does: one cluster, zeroed,
+ * opening with "." and "..", and an entry in the parent marked as a directory.
+ *
+ * @returns {string} the 8.3 name it got
+ */
+export function makeDir(image, name, path = '', mtime) {
+  const bpb = readBPB(image);
+  const parent = needDir(image, bpb, path);
+  const wanted = String(name || '').trim();
+  if (!/[^.]/.test(wanted)) throw new Error(t('Podaj nazwę katalogu.'));
+  const shortName = toShortName(wanted);
+  if (findIn(image, bpb, parent, shortName) >= 0) {
+    throw new Error(t('Nazwa {0} jest już zajęta.', formatName(shortName)));
+  }
+
+  const growth = hasFreeSlot(image, bpb, parent) ? 0 : 1;
+  if (parent === null && growth) {
+    throw new Error(t('Katalog główny jest pełny (limit {0} pozycji).', bpb.rootEntries));
+  }
+  if (freeClusters(image, bpb).length < 1 + growth) {
+    throw new Error(t('Na karcie nie ma miejsca na nowy katalog.'));
+  }
+
+  const off = freeSlot(image, bpb, parent);
+  const cluster = freeClusters(image, bpb)[0];
+  setFAT(image, bpb, cluster, 0xFFF);
 
   const when = mtime instanceof Date ? mtime : new Date();
-  dv.setUint16(off + 22, packTime(when), true);
-  dv.setUint16(off + 24, packDate(when), true);
-  dv.setUint16(off + 26, needed ? chain[0] : 0, true);
-  dv.setUint32(off + 28, data.length, true);
-
+  const base = clusterOffset(bpb, cluster);
+  image.fill(0, base, base + bpb.clusterSize);
+  writeEntry(image, base, '.          ', ATTR_DIRECTORY, cluster, 0, when);
+  writeEntry(image, base + 32, '..         ', ATTR_DIRECTORY, parent === null ? 0 : parent, 0, when);
+  writeEntry(image, off, shortName, ATTR_DIRECTORY, cluster, 0, when);
   return formatName(shortName);
+}
+
+/**
+ * Removes a subdirectory together with everything in it.
+ *
+ * @returns {boolean} false when there was no such directory
+ */
+export function deleteDir(image, name, path = '') {
+  const bpb = readBPB(image);
+  const parent = resolveDir(image, bpb, path);
+  if (parent === -1) return false;
+  const off = findIn(image, bpb, parent, toShortName(name));
+  if (off < 0 || !(image[off + 11] & ATTR_DIRECTORY)) return false;
+
+  const prune = (cluster, depth) => {
+    if (depth > 32) return;                    // a loop in a damaged card, not a tree
+    for (const slot of dirSlots(image, bpb, cluster)) {
+      if (image[slot] === 0x00) break;
+      if (image[slot] === 0xE5 || image[slot + 11] === ATTR_LFN || isDotEntry(image, slot)) continue;
+      const child = image[slot + 26] | (image[slot + 27] << 8);
+      if ((image[slot + 11] & ATTR_DIRECTORY) && child >= 2) prune(child, depth + 1);
+      freeChain(image, bpb, child);
+      image[slot] = 0xE5;
+    }
+  };
+  const cluster = image[off + 26] | (image[off + 27] << 8);
+  if (cluster >= 2) prune(cluster, 0);
+  freeChain(image, bpb, cluster);
+  image[off] = 0xE5;
+  return true;
+}
+
+/** How many files and directories a subdirectory holds, all the way down. */
+export function countTree(image, name, path = '') {
+  let files = 0, dirs = 0;
+  const walk = (p, depth) => {
+    if (depth > 32) return;
+    for (const e of listFiles(image, p.join('\\'))) {
+      if (e.isVolume) continue;
+      if (e.isDirectory) { dirs++; walk(p.concat(e.name), depth + 1); } else files++;
+    }
+  };
+  walk(splitPath(path).concat(name), 0);
+  return { files, dirs };
 }
 
 /**
@@ -436,27 +618,13 @@ function readChain(image, bpb, cluster, size) {
   return out;
 }
 
-export function readFile(image, filename) {
+export function readFile(image, filename, path = '') {
   const bpb = readBPB(image);
-  const idx = findEntry(image, bpb, toShortName(filename));
-  if (idx < 0) return null;
+  const cluster = resolveDir(image, bpb, path);
+  if (cluster === -1) return null;
+  const off = findIn(image, bpb, cluster, toShortName(filename));
+  if (off < 0 || (image[off + 11] & ATTR_DIRECTORY)) return null;
 
-  const off = bpb.rootStart + idx * 32;
   const dv = new DataView(image.buffer, image.byteOffset, image.byteLength);
-  const size = dv.getUint32(off + 28, true);
-  const out = new Uint8Array(size);
-
-  let cluster = dv.getUint16(off + 26, true);
-  let written = 0;
-  let guard = bpb.clusterCount + 2;
-
-  while (cluster >= 2 && cluster <= bpb.maxCluster && written < size && guard-- > 0) {
-    const chunk = Math.min(bpb.clusterSize, size - written);
-    const src = clusterOffset(bpb, cluster);
-    out.set(image.subarray(src, src + chunk), written);
-    written += chunk;
-    cluster = getFAT(image, bpb, cluster);
-  }
-
-  return out;
+  return readChain(image, bpb, dv.getUint16(off + 26, true), dv.getUint32(off + 28, true));
 }
