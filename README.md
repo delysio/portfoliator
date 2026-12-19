@@ -215,6 +215,7 @@ js/ui/recorder.js       video recording of the screen, with or without the case
 js/ui/dict-en.js        dictionary: Polish source text -> English
 tools/ws-tcp-proxy.mjs  WebSocket→TCP bridge for the virtual modem
 tools/pofo-headless.mjs the emulator core driven from Node, with no browser
+tools/mcp/              MCP server: lets an LLM client drive the headless emulator (see tools/mcp/README.md)
 tools/run-tests.mjs     test suite runner
 tools/i18n-check.mjs    completeness check for the translation dictionary
 tools/tests/            test suites (CPU, LCD, inspector, interface, serial port, power)
@@ -1787,6 +1788,12 @@ node tools/ws-tcp-proxy.mjs --allow bbs.example.com:23
 
 Without `--allow` nothing is reachable, and that's deliberate: a proxy that
 connects anywhere is an open relay into whatever network it runs on.
+
+The proxy also checks which page is asking, because any web page can open a
+WebSocket to `localhost`. It lets in `https://portfoliator.atari.org.pl`,
+`localhost` and `127.0.0.1`. If you host Portfoliator somewhere else (another
+domain, or a LAN address such as `http://192.168.1.5:8000`), add it:
+`--origin https://your.site`.
 
 Port 23 isn't a raw byte stream — it's telnet: the far end opens with option
 negotiation (`FF FB 03 FF FB 01 …`) that a terminal program from 1989 would
